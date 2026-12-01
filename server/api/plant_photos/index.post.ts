@@ -75,7 +75,11 @@ const handler = async (event: H3Event, dbInstance = db) => {
       type: filePart.type || 'image/jpeg',
       size: filePart.data.length,
       lastModified: Date.now(),
-      arrayBuffer: async () => Promise.resolve(filePart.data.buffer),
+      // `data.buffer` may be a shared pool larger than the file, so copy only this view's bytes
+      arrayBuffer: async () =>
+        Promise.resolve(
+          filePart.data.buffer.slice(filePart.data.byteOffset, filePart.data.byteOffset + filePart.data.byteLength)
+        ),
       slice: () => new Blob(),
       stream: () => new ReadableStream(),
       text: async () => Promise.resolve(''),
