@@ -36,7 +36,7 @@ A web application for plant enthusiasts to track care schedules, record history,
 
 ### Prerequisites
 
-- Node.js (v18 or higher)
+- Node.js 26.14.0 or a later 26.x release (see `.nvmrc`; run `nvm use` / `fnm use`)
 - npm or yarn
 - OpenWeatherMap API key (free tier works fine)
 

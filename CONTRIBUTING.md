@@ -28,7 +28,7 @@ By participating in this project, you agree to:
    git remote add upstream https://github.com/original-owner/plantkeeper.git
    ```
 
-4. **Install dependencies**:
+4. **Use the supported Node.js version** (26.14.0 or a later 26.x release, as pinned in `.nvmrc`) and **install dependencies**:
 
    ```bash
    npm install

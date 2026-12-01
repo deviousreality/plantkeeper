@@ -79,6 +79,28 @@ describe('POST /api/plant_photos', async () => {
     expect(response.success).toBe(true);
   });
 
+  it('processes only the uploaded bytes when the file is a view into a larger shared buffer', async () => {
+    const pool = Buffer.alloc(tinyPng.length + 64, 0xff);
+    tinyPng.copy(pool, 16);
+    const pooledPng = pool.subarray(16, 16 + tinyPng.length);
+
+    h3.readMultipartFormData.mockResolvedValue([
+      { name: 'plant_id', data: Buffer.from('1'), type: 'text/plain' },
+      { name: 'image', filename: 'pooled.png', data: pooledPng, type: 'image/png' },
+    ]);
+
+    const event = createMockH3Event({ body: new FormData() });
+    await handler.handler(event, dbInstance);
+
+    const rows = dbInstance.prepare('SELECT image FROM plant_photos WHERE filename = ?').all('pooled.png') as {
+      image: Buffer;
+    }[];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(Buffer.compare(row.image, tinyPng)).toBe(0);
+    }
+  });
+
   it('should return 500 if plant_id is missing', async () => {
     const formData = new FormData();
     formData.append('image', tinyPng);
