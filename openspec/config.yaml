@@ -18,3 +18,8 @@ schema: spec-driven
 #       - Always include a "Non-goals" section
 #     tasks:
 #       - Break tasks into chunks of max 2 hours
+rules:
+  specs:
+  - Order requirements chronologically by user flow, not by technical layer.
+  - Write scenarios in plain product language focusing on observable behavior, not database or internal code details.
+  - Keep each Given/When/Then scenario concise (max 5 lines) and group edge cases under a dedicated section at the bottom.
