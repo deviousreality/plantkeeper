@@ -53,3 +53,5 @@ tmpclaude-*
 coverage/
 .nyc_output/
 
+# Services
+Caddyfile
