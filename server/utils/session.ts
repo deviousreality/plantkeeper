@@ -1,7 +1,9 @@
 import type { H3Event } from 'h3';
-import { parseCookies, setCookie, createError } from 'h3';
+import { parseCookies, setCookie } from 'h3';
 import type Database from 'better-sqlite3';
 import { randomBytes } from 'crypto';
+import { getServerAuth } from './server-auth';
+import { requireVerifiedSession } from './auth-session';
 
 export interface Session {
   id: string;
@@ -153,12 +155,5 @@ export async function requireAuth(
   db: Database.Database,
   event: H3Event
 ): Promise<{ id: number; username: string; email: string | null }> {
-  const user = await getCurrentUser(db, event);
-  if (!user) {
-    throw createError({
-      statusCode: 401,
-      statusMessage: 'Unauthorized - Please log in',
-    });
-  }
-  return user;
+  return requireVerifiedSession(db, getServerAuth(db), event.headers);
 }

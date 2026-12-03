@@ -1,6 +1,11 @@
 import Database from 'better-sqlite3';
 
 const seedPlantData = (db: Database.Database, adminUserId: number) => {
+  const creator = db.prepare('SELECT id FROM users WHERE id = ?').get(adminUserId);
+  if (!creator) {
+    throw new Error('Cannot seed plants: the requested creator does not exist');
+  }
+
   // Sample taxonomy data (Family -> Genus -> Species hierarchy)
   const taxonomyData = [
     {
@@ -49,14 +54,20 @@ const seedPlantData = (db: Database.Database, adminUserId: number) => {
     },
   ];
 
-  // Clear existing taxonomy data to prevent duplicates (in dependency order)
-  // Disable foreign keys temporarily for cleanup
-  db.pragma('foreign_keys = OFF');
-
-  db.prepare('DELETE FROM plants').run(); // Delete plants first (they reference taxonomy)
-  db.prepare('DELETE FROM plant_species').run(); // Delete species next (they reference genus)
-  db.prepare('DELETE FROM plant_genus').run(); // Delete genus next (they reference family)
-  db.prepare('DELETE FROM plant_family').run(); // Delete family last (no dependencies)
+  // Clear sample data in dependency order.
+  db.exec(`
+    DELETE FROM market_price;
+    DELETE FROM plant_propagation;
+    DELETE FROM plant_inventory;
+    DELETE FROM care_schedules;
+    DELETE FROM care_logs;
+    DELETE FROM personal_plants;
+    DELETE FROM plant_photos;
+    DELETE FROM plants;
+    DELETE FROM plant_species;
+    DELETE FROM plant_genus;
+    DELETE FROM plant_family;
+  `);
 
   console.log('Cleared existing taxonomy data');
 
@@ -253,8 +264,6 @@ const seedPlantData = (db: Database.Database, adminUserId: number) => {
 
   console.log(`Added ${tipCount} sample care tips`);
 
-  db.pragma('foreign_keys = ON');
-  console.log('Foreign key constraints re-enabled');
   console.log('Database reset completed successfully!');
 };
 

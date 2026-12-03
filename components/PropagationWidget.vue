@@ -194,6 +194,7 @@
 <script setup lang="ts">
 import { PropagationType, type PlantPropagation } from '~/types/plant-models';
 import { formatDate } from '~/utils/format';
+import { csrfHeaders } from '~/utils/csrf-client';
 
 const props = defineProps({
   plantId: {
@@ -247,6 +248,7 @@ async function savePropagation() {
   try {
     await $fetch('/api/propagation', {
       method: 'POST',
+      headers: await csrfHeaders(),
       body: newPropagation.value,
     });
 

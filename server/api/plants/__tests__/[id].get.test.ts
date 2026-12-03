@@ -2,7 +2,7 @@ import { describe, expect, vi, it, beforeEach, afterEach } from 'vitest';
 import { useDBTestUtils, useH3TestUtils } from '~/test/setup';
 import { createMockH3Event } from '~/test/mocks/h3-events';
 import { type Database } from 'better-sqlite3';
-import { Plant } from '~/types';
+import type { Plant } from '~/types';
 import type { H3Error } from 'h3';
 
 // Mock session authentication
@@ -83,7 +83,7 @@ describe('GET /api/plants[id]', async () => {
     }
   });
 
-  it('should return 403 if plant belongs to another user', async () => {
+  it('returns a plant created by another user', async () => {
     // Insert a user with id=2
     dbInstance
       .prepare('INSERT INTO users (id, username, password, email) VALUES (?, ?, ?, ?)')
@@ -103,16 +103,8 @@ describe('GET /api/plants[id]', async () => {
       params: { id: String(plantRow.id) },
     });
 
-    // The mock requireAuth returns user id=1, but the plant belongs to user id=2
-    try {
-      await handler.handler(event, dbInstance);
-      expect.unreachable('Should have thrown');
-    } catch (error) {
-      expect(error as H3Error).toMatchObject({
-        statusCode: 403,
-        message: 'Not authorized to view this plant',
-      });
-    }
+    const response = await handler.handler(event, dbInstance);
+    expect(response).toMatchObject({ name: 'Other Plant', user_id: 2 });
   });
 
   it('should return plant when user owns it', async () => {
@@ -133,5 +125,13 @@ describe('GET /api/plants[id]', async () => {
     const response = (await handler.handler(event, dbInstance)) as Plant;
     expect(response).toBeDefined();
     expect(response.name).toBe('My Plant');
+  });
+
+  it('denies detail access without an authenticated session', async () => {
+    const { requireAuth } = await import('~/server/utils/session');
+    vi.mocked(requireAuth).mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { statusCode: 401 }));
+    await expect(handler.handler(createMockH3Event({ params: { id: '1' } }), dbInstance)).rejects.toMatchObject({
+      statusCode: 401,
+    });
   });
 });

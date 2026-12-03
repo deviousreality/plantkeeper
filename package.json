@@ -10,6 +10,8 @@
   "module": ".dist/index.js",
   "scripts": {
     "build": "nuxt build",
+    "auth-bootstrap-admin": "tsx server/scripts/bootstrap_admin.ts",
+    "auth-reset-password": "tsx server/scripts/reset_password.ts",
     "db-backup": "tsx server/scripts/db_backup.ts",
     "db-deploy": "tsx server/scripts/db_reset.ts",
     "db-migrate": "tsx server/scripts/migrate.ts up",
@@ -31,8 +33,10 @@
   "dependencies": {
     "@mdi/font": "7.4.47",
     "@nuxtjs/color-mode": "4.0.0",
+    "@zxcvbn-ts/language-common": "4.2.0",
     "axios": "1.10.0",
     "bcryptjs": "3.0.2",
+    "better-auth": "1.7.29",
     "better-sqlite3": "12.11.1",
     "chart.js": "4.5.0",
     "dotenv": "17.2.3",
@@ -66,7 +70,7 @@
     "eslint-plugin-vue": "9.29.1",
     "happy-dom": "18.0.1",
     "prettier": "3.3.3",
-    "tsx": "4.20.3",
+    "tsx": "4.23.15",
     "typescript": "5.3.3",
     "vitest": "3.2.4",
     "vue-tsc": "2.2.12"

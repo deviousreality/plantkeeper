@@ -5,13 +5,13 @@
  */
 import { db } from '~/server/utils/db';
 import { requireAuth } from '~/server/utils/session';
+import { handleError } from '~/server/utils/errors';
+import { propagationWithPlantToResponse, type PropagationWithPlantRow } from '~/server/utils/propagation';
 import type { H3Event } from 'h3';
 
 export default defineEventHandler(async (event: H3Event) => {
+  await requireAuth(db, event);
   try {
-    // Get authenticated user from session
-    const user = await requireAuth(db, event);
-
     // Get query parameters
     const query = getQuery(event);
     const plantId = query.plantId ? Number(query.plantId) : null;
@@ -21,14 +21,15 @@ export default defineEventHandler(async (event: H3Event) => {
       SELECT 
         pp.*,
         p.name as plantName,
-        p.species
+        ps.name as species
       FROM plant_propagation pp
       JOIN plants p ON pp.plant_id = p.id
-      WHERE p.user_id = ?
+      LEFT JOIN plant_species ps ON p.species_id = ps.id
+      WHERE 1 = 1
     `;
 
     // Add plant filter if specified
-    const params = [user.id];
+    const params: number[] = [];
     if (plantId) {
       sqlQuery += ` AND pp.plant_id = ?`;
       params.push(plantId);
@@ -38,27 +39,10 @@ export default defineEventHandler(async (event: H3Event) => {
     sqlQuery += ` ORDER BY pp.prop_date DESC`;
 
     // Execute query
-    const propagations = db.prepare(sqlQuery).all(...params);
+    const propagations = db.prepare<number[], PropagationWithPlantRow>(sqlQuery).all(...params);
 
     // Map DB column names to camelCase for frontend
-    const mappedPropagations = propagations.map((p) => {
-      const record = p as Record<string, any>;
-      return {
-        id: record.id,
-        plantId: record.plant_id,
-        plantName: record.plantName,
-        species: record.species,
-        propType: record.prop_type,
-        seedSource: record.seed_source,
-        cuttingSource: record.cutting_source,
-        propDate: record.prop_date,
-        initialCount: record.initial_count,
-        currentCount: record.current_count,
-        transplantDate: record.transplant_date,
-        notes: record.notes,
-        zeroCoutNotes: record.zero_cout_notes,
-      };
-    });
+    const mappedPropagations = propagations.map(propagationWithPlantToResponse);
 
     return {
       success: true,

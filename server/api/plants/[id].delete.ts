@@ -12,43 +12,38 @@ const handler = async (event: H3Event, dbInstance = db) => {
 
   validateFieldId(plant_id);
 
-  // Verify plant ownership
-  const plant = dbInstance.prepare('SELECT user_id FROM plants WHERE id = ?').get(plant_id) as
-    | { user_id: number }
-    | undefined;
-  if (!plant) {
-    throw createError({
-      statusCode: 404,
-      message: 'Plant not found',
-    });
-  }
-  if (plant.user_id !== user.id) {
-    throw createError({
-      statusCode: 403,
-      message: 'Not authorized to delete this plant',
-    });
-  }
-
+  let result: 'not-found' | 'forbidden' | 'deleted';
   try {
-    // Start a transaction to delete related records first
     const transaction = dbInstance.transaction(() => {
-      // Delete care logs
-      dbInstance.prepare('DELETE FROM care_logs WHERE plant_id = ?').run(plant_id);
-
-      // Delete care schedule
-      dbInstance.prepare('DELETE FROM care_schedules WHERE plant_id = ?').run(plant_id);
-
-      // Delete plant
+      const plant = dbInstance
+        .prepare<[number], { user_id: number }>('SELECT user_id FROM plants WHERE id = ?')
+        .get(plant_id);
+      if (!plant) return 'not-found' as const;
+      if (plant.user_id !== user.id) return 'forbidden' as const;
+      for (const table of [
+        'care_logs',
+        'care_schedules',
+        'market_price',
+        'plant_propagation',
+        'plant_inventory',
+        'personal_plants',
+        'plant_photos',
+      ]) {
+        dbInstance.prepare(`DELETE FROM ${table} WHERE plant_id = ?`).run(plant_id);
+      }
       dbInstance.prepare('DELETE FROM plants WHERE id = ?').run(plant_id);
+      return 'deleted' as const;
     });
-
-    transaction();
-
-    return { success: true };
+    result = transaction.immediate();
   } catch (error) {
     handleDataTableTransactionError(dbInstance, error, context, '');
     return null;
   }
+  if (result === 'not-found') throw createError({ statusCode: 404, statusMessage: 'Plant not found' });
+  if (result === 'forbidden') {
+    throw createError({ statusCode: 403, statusMessage: 'Not authorized to delete this plant' });
+  }
+  return { success: true };
 };
 
 export default defineEventHandler((event) => handler(event));

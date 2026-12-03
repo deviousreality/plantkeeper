@@ -1,14 +1,13 @@
 // server/api/plant_photos/index.post.ts
 
 import { validatePlantPhotoData } from '~/server/utils/plant_photos.db';
-import { db, handleDataTableTransactionError, validateFieldId } from '~/server/utils/db';
-import { PlantPhotosMockFile, PlantPhotosTableRowInsert } from '~/types/database';
+import { db, validateFieldId } from '~/server/utils/db';
+import type { PlantPhotosMockFile, PlantPhotosTableRowInsert } from '~/types/database';
 import { requireAuth } from '~/server/utils/session';
 // import { readMultipartFormData } from 'h3';
 import type { H3Event } from 'h3';
 
 const handler = async (event: H3Event, dbInstance = db) => {
-  const context = 'plant_photos';
   // Require authentication
   await requireAuth(dbInstance, event);
   // Read the multipart form data
@@ -24,7 +23,7 @@ const handler = async (event: H3Event, dbInstance = db) => {
   const filePart = formData.find((part) => part.name === 'image');
 
   if (!plantIdPart) {
-    validateFieldId(plantIdPart);
+    throw createError({ statusCode: 500, message: 'Valid plant ID is required' });
   }
 
   if (!filePart) {
@@ -90,11 +89,8 @@ const handler = async (event: H3Event, dbInstance = db) => {
 
   const plantPhotoData = await validatePlantPhotoData(mockFile);
 
-  // Use transaction to ensure tables are updated
-
+  let inserted: boolean;
   try {
-    dbInstance.exec('BEGIN TRANSACTION;');
-
     const insert = dbInstance.prepare(
       `
       INSERT INTO plant_photos (plant_id, filename, image, mime_type, size_type, guid)
@@ -103,27 +99,26 @@ const handler = async (event: H3Event, dbInstance = db) => {
     );
 
     const insertMany = dbInstance.transaction((photos: PlantPhotosTableRowInsert[]) => {
+      if (!dbInstance.prepare('SELECT id FROM plants WHERE id = ?').get(plantId)) return false;
       for (const photo of photos) {
         // Extract only the fields we're inserting (excluding created_at which has a default)
         const values = [photo.plant_id, photo.filename, photo.image, photo.mime_type, photo.size_type, photo.guid];
         insert.run(...values);
       }
+      return true;
     });
 
-    insertMany(plantPhotoData);
-
-    dbInstance.exec('COMMIT');
-
-    // Return success response with some basic information
-    return {
-      success: true,
-      message: 'Plant photo uploaded successfully',
-      plant_id: mockFile.plant_id,
-    };
-  } catch (error: unknown | string) {
-    // If we're in a transaction and encounter an error, roll it back
-    return handleDataTableTransactionError(dbInstance, error, context, {});
+    inserted = insertMany.immediate(plantPhotoData);
+  } catch (error) {
+    console.error('Error creating plant photos:', error instanceof Error ? error.message : String(error));
+    throw createError({ statusCode: 500, statusMessage: 'Server error creating plant photos' });
   }
+  if (!inserted) throw createError({ statusCode: 404, statusMessage: 'Plant not found' });
+  return {
+    success: true,
+    message: 'Plant photo uploaded successfully',
+    plant_id: mockFile.plant_id,
+  };
 };
 
 export default defineEventHandler((event) => handler(event));

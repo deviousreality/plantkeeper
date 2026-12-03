@@ -1,5 +1,6 @@
-import { db, validateFieldId } from '~/server/utils/db';
+import { db, handleDatatableFetchError, validateFieldId } from '~/server/utils/db';
 import { requireAuth } from '~/server/utils/session';
+import { getRouterParam } from 'h3';
 
 export default defineEventHandler(async (event) => {
   const context = 'plant_photos';
@@ -41,6 +42,7 @@ export default defineEventHandler(async (event) => {
       message: 'Photo deleted successfully',
     };
   } catch (error) {
+    if (error && typeof error === 'object' && 'statusCode' in error) throw error;
     handleDatatableFetchError(context, error as unknown);
   }
 });

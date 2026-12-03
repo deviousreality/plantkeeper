@@ -1,5 +1,5 @@
 // server/api/plants/[id].put.ts
-import { db, validateFieldId } from '~/server/utils/db';
+import { db, handleDatatableFetchError, validateFieldId } from '~/server/utils/db';
 import { requireAuth } from '~/server/utils/session';
 import { mapPlantBodyToDbFields, validateFieldName, validateTaxonomyIds } from '~/server/utils/plants.db';
 import type { PlantModelPost } from '~/types/plant-models';
@@ -7,14 +7,10 @@ import { getRouterParams, type H3Event } from 'h3';
 
 const handler = async (event: H3Event, dbInstance = db) => {
   const context = 'plants';
-  // Get authenticated user from session
-  const user = await requireAuth(dbInstance, event);
+  await requireAuth(dbInstance, event);
   const body = (await readBody(event)) as PlantModelPost;
   const params = getRouterParams(event);
   const plant_id = parseInt(params['id'] as string);
-
-  // Override user_id from session
-  body.user_id = user.id;
 
   validateFieldId(plant_id);
 
@@ -22,19 +18,15 @@ const handler = async (event: H3Event, dbInstance = db) => {
 
   validateTaxonomyIds(body);
 
+  let changes: number;
   try {
-    // Use transaction to ensure both tables are updated
-    dbInstance.exec('BEGIN TRANSACTION');
-
-    const plantData = mapPlantBodyToDbFields(body);
-
-    const values = Object.values(plantData);
-    dbInstance
+    const { user_id: _creator, ...editableData } = mapPlantBodyToDbFields(body);
+    const values = Object.values(editableData);
+    changes = dbInstance
       .prepare(
         `
       UPDATE plants 
       SET 
-      user_id = ?,
       name = ?, 
       species_id = ?, 
       family_id = ?, 
@@ -56,17 +48,16 @@ const handler = async (event: H3Event, dbInstance = db) => {
       is_petsafe = ?, 
       can_sell = ?, 
       updated_at = CURRENT_TIMESTAMP
-      WHERE id = ? AND user_id = ?
+      WHERE id = ?
       `
       )
-      .run(...values, plant_id, plantData.user_id);
-
-    dbInstance.exec('COMMIT');
-
-    return { success: true, id: plant_id };
+      .run(...values, plant_id).changes;
   } catch (error) {
-    return handleDataTableTransactionError(db, error, context, body);
+    throw handleDatatableFetchError(context, error);
   }
+
+  if (!changes) throw createError({ statusCode: 404, statusMessage: 'Plant not found' });
+  return { success: true, id: plant_id };
 };
 
 export default defineEventHandler((event) => handler(event));

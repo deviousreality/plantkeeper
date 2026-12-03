@@ -54,6 +54,8 @@
             Edit
           </v-btn>
           <v-btn
+            v-if="plant && user?.id === plant.user_id"
+            data-testid="delete-plant"
             color="error"
             @click="confirmDelete = true">
             <v-icon>mdi-delete</v-icon>
@@ -311,6 +313,7 @@
 
 <script setup lang="ts">
 import type { Plant, PlantFormData } from '~/types/database';
+import { csrfHeaders } from '~/utils/csrf-client';
 
 definePageMeta({
   middleware: 'auth',
@@ -318,6 +321,7 @@ definePageMeta({
 
 const route = useRoute();
 const router = useRouter();
+const { user } = useAuth();
 const plantId = route.params['id'] as string;
 
 // Data
@@ -370,6 +374,7 @@ async function saveCareAction(): Promise<void> {
   try {
     await $fetch(`/api/plants/${plantId}/care`, {
       method: 'POST',
+      headers: await csrfHeaders(),
       body: {
         actionType: currentCareAction.value,
         notes: careNotes.value,
@@ -411,6 +416,7 @@ async function deletePlant(): Promise<void> {
   try {
     await $fetch(`/api/plants/${plantId}`, {
       method: 'DELETE',
+      headers: await csrfHeaders(),
     });
 
     confirmDelete.value = false;
@@ -437,6 +443,7 @@ async function toggleFavorite(): Promise<void> {
     // Save to server
     await $fetch(`/api/plants/${plantId}`, {
       method: 'PUT',
+      headers: await csrfHeaders(),
       body: updatedPlant,
     });
 

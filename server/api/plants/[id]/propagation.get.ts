@@ -3,19 +3,12 @@
  * GET /api/plants/[id]/propagation
  */
 import { db, nullToUndefined } from '~/server/utils/db';
+import { requireAuth } from '~/server/utils/session';
 import type { H3Event } from 'h3';
 
-export default defineEventHandler(async (event: H3Event) => {
+export async function handler(event: H3Event, dbInstance = db) {
+  await requireAuth(dbInstance, event);
   try {
-    // Get user ID from auth
-    const user = event.context.user;
-    if (!user) {
-      throw createError({
-        statusCode: 401,
-        message: 'Unauthorized',
-      });
-    }
-
     // Get plant ID from URL
     const plantId = event.context.params?.id;
     if (!plantId) {
@@ -25,18 +18,17 @@ export default defineEventHandler(async (event: H3Event) => {
       });
     }
 
-    // Verify user owns the plant
-    const plant = db.prepare('SELECT id FROM plants WHERE id = ? AND user_id = ?').get(plantId, user.id);
+    const plant = dbInstance.prepare('SELECT id FROM plants WHERE id = ?').get(plantId);
 
     if (!plant) {
       throw createError({
         statusCode: 404,
-        message: 'Plant not found or you do not have permission to access it',
+        message: 'Plant not found',
       });
     }
 
     // Get propagation records for this plant
-    const propagationsRaw = db
+    const propagationsRaw = dbInstance
       .prepare(
         `
       SELECT * FROM plant_propagation
@@ -58,7 +50,7 @@ export default defineEventHandler(async (event: H3Event) => {
       currentCount: p.current_count,
       transplantDate: p.transplant_date,
       notes: p.notes,
-      zeroCoutNotes: p.zero_cout_notes,
+      zeroCoutNotes: p.zero_count_notes,
     }));
 
     return {
@@ -66,10 +58,13 @@ export default defineEventHandler(async (event: H3Event) => {
       data: propagations,
     };
   } catch (error) {
+    if (error && typeof error === 'object' && 'statusCode' in error) throw error;
     console.error('Error fetching plant propagation records:', error instanceof Error ? error.message : String(error));
     throw createError({
       statusCode: 500,
       message: 'Error fetching plant propagation records',
     });
   }
-});
+}
+
+export default defineEventHandler((event) => handler(event));

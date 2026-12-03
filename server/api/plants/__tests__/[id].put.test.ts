@@ -1,8 +1,8 @@
 import { describe, expect, vi, it, beforeEach, afterEach } from 'vitest';
 import { useDBTestUtils, useH3TestUtils } from '~/test/setup';
 import { createMockH3Event } from '~/test/mocks/h3-events';
-import { Database } from 'better-sqlite3';
-import { Plant, PlantModelPost } from '~/types';
+import type { Database } from 'better-sqlite3';
+import type { Plant, PlantModelPost } from '~/types';
 import type { H3Error } from 'h3';
 // Mock session authentication
 vi.mock('~/server/utils/session', () => ({
@@ -92,6 +92,36 @@ describe('PUT /api/plants/:id', async () => {
     expect(response).toBeDefined();
   });
 
+  it('updates another user’s plant without changing its creator', async () => {
+    dbInstance.prepare("INSERT INTO users (id, username, password) VALUES (2, 'other', 'unused')").run();
+    const plant = dbInstance.prepare("INSERT INTO plants (user_id, name) VALUES (2, 'Original')").run();
+    const event = createMockH3Event({
+      params: { id: String(plant.lastInsertRowid) },
+      body: { name: 'Edited', user_id: 1 },
+    });
+    expect(await handler.handler(event, dbInstance)).toMatchObject({ success: true });
+    expect(dbInstance.prepare('SELECT name, user_id FROM plants WHERE id = ?').get(plant.lastInsertRowid)).toEqual({
+      name: 'Edited',
+      user_id: 2,
+    });
+  });
+
+  it('returns 404 instead of success for a missing plant', async () => {
+    const event = createMockH3Event({ params: { id: '9999' }, body: { name: 'Missing' } });
+    await expect(handler.handler(event, dbInstance)).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('rejects unauthenticated edits without changing the plant', async () => {
+    const plant = dbInstance.prepare("INSERT INTO plants (user_id, name) VALUES (1, 'Original')").run();
+    const { requireAuth } = await import('~/server/utils/session');
+    vi.mocked(requireAuth).mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { statusCode: 401 }));
+    const event = createMockH3Event({ params: { id: String(plant.lastInsertRowid) }, body: { name: 'Edited' } });
+    await expect(handler.handler(event, dbInstance)).rejects.toMatchObject({ statusCode: 401 });
+    expect(dbInstance.prepare('SELECT name FROM plants WHERE id = ?').get(plant.lastInsertRowid)).toEqual({
+      name: 'Original',
+    });
+  });
+
   it('should return 500 if plantId is missing', async () => {
     const event = createMockH3Event({
       params: { id: '' },
@@ -126,7 +156,7 @@ describe('PUT /api/plants/:id', async () => {
     const event = createMockH3Event({
       body: {
         name: 'Valid Name',
-        family_id: 0,
+        family_id: 999,
       },
       params: { id: '1' },
     });
@@ -136,7 +166,7 @@ describe('PUT /api/plants/:id', async () => {
     } catch (error) {
       await expect(error as H3Error).toMatchObject({
         statusCode: 500,
-        message: 'Family with ID 0 does not exist',
+        message: 'Family with ID 999 does not exist',
       });
     }
   });
@@ -146,7 +176,7 @@ describe('PUT /api/plants/:id', async () => {
       body: {
         name: 'Valid Name',
         family_id: 1,
-        genus_id: 0,
+        genus_id: 999,
       },
       params: { id: '1' },
     });
@@ -156,7 +186,7 @@ describe('PUT /api/plants/:id', async () => {
     } catch (error) {
       await expect(error as H3Error).toMatchObject({
         statusCode: 500,
-        message: 'Genus with ID 0 does not exist',
+        message: 'Genus with ID 999 does not exist',
       });
     }
   });
@@ -167,7 +197,7 @@ describe('PUT /api/plants/:id', async () => {
         name: 'Valid Name',
         family_id: 1,
         genus_id: 1,
-        species_id: 0,
+        species_id: 999,
       },
       params: { id: '1' },
     });
@@ -177,7 +207,7 @@ describe('PUT /api/plants/:id', async () => {
     } catch (error) {
       await expect(error as H3Error).toMatchObject({
         statusCode: 500,
-        message: 'Species with ID 0 does not exist',
+        message: 'Species with ID 999 does not exist',
       });
     }
   });

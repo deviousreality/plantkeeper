@@ -1,7 +1,10 @@
 // server/api/plants/[id]/care.post.ts
 import { db, undefinedToNull } from '../../../utils/db';
+import { requireAuth } from '../../../utils/session';
+import { getRouterParam, type H3Event } from 'h3';
 
-export default defineEventHandler(async (event) => {
+export async function handler(event: H3Event, dbInstance = db) {
+  await requireAuth(dbInstance, event);
   const plantId = getRouterParam(event, 'id');
   const body = await readBody(event);
 
@@ -21,7 +24,7 @@ export default defineEventHandler(async (event) => {
     });
 
     // Add care log entry
-    const logResult = db
+    const logResult = dbInstance
       .prepare(
         `
       INSERT INTO care_logs (plant_id, action_type, notes)
@@ -36,16 +39,18 @@ export default defineEventHandler(async (event) => {
 
       const fieldToUpdate = body.actionType === 'watering' ? 'last_watered' : 'last_fertilized';
 
-      db.prepare(
-        `
+      dbInstance
+        .prepare(
+          `
         UPDATE care_schedules
         SET ${fieldToUpdate} = ?
         WHERE plant_id = ?
       `
-      ).run(today, plantId);
+        )
+        .run(today, plantId);
 
       // Calculate and update next task date
-      const plant = db
+      const plant = dbInstance
         .prepare(
           `
         SELECT cs.watering_interval, cs.fertilizing_interval, cs.last_watered, cs.last_fertilized
@@ -86,13 +91,15 @@ export default defineEventHandler(async (event) => {
         }
 
         if (nextTaskDate) {
-          db.prepare(
-            `
+          dbInstance
+            .prepare(
+              `
             UPDATE care_schedules
             SET next_task_date = ?
             WHERE plant_id = ?
           `
-          ).run(nextTaskDate.toISOString().split('T')[0], plantId);
+            )
+            .run(nextTaskDate.toISOString().split('T')[0], plantId);
         }
       }
     }
@@ -108,4 +115,6 @@ export default defineEventHandler(async (event) => {
       statusMessage: 'Failed to record care action.',
     });
   }
-});
+}
+
+export default defineEventHandler((event) => handler(event));

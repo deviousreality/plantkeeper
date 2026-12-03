@@ -1,8 +1,8 @@
 import { describe, expect, vi, it, beforeEach, afterEach } from 'vitest';
 import { useDBTestUtils, useH3TestUtils } from '~/test/setup';
 import { createMockH3Event } from '~/test/mocks/h3-events';
-import { Database } from 'better-sqlite3';
-import { Plant, PlantModelPost } from '~/types';
+import type { Database } from 'better-sqlite3';
+import type { Plant, PlantModelPost } from '~/types';
 import type { H3Error } from 'h3';
 
 // Mock session authentication
@@ -33,7 +33,7 @@ describe('POST /api/plants', async () => {
 
   it('creates a new plant for valid request', async () => {
     const newPlantData = {
-      user_id: 1,
+      user_id: 999,
       name: 'Test Plant',
       species_id: undefined,
       family_id: undefined,
@@ -62,6 +62,7 @@ describe('POST /api/plants', async () => {
     const response = (await handler.handler(event, dbInstance)) as Plant;
     expect(response).toBeDefined();
     expect(response.id).toBeGreaterThan(0);
+    expect(response.user_id).toBe(1);
     expect(response.name).toBeDefined();
     expect(response.common_name).toBeDefined();
     expect(response.variety).toBeDefined();

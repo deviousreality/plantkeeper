@@ -4,9 +4,8 @@ import { requireAuth } from '~/server/utils/session';
 import type { H3Event } from 'h3';
 
 const handler = async (event: H3Event, dbInstance = db) => {
-  // Get authenticated user from session
-  const user = await requireAuth(dbInstance, event);
-  const plantId = parseInt(event.context.params.id);
+  await requireAuth(dbInstance, event);
+  const plantId = parseInt(event.context.params?.id ?? '');
 
   if (!plantId) {
     throw createError({
@@ -15,29 +14,19 @@ const handler = async (event: H3Event, dbInstance = db) => {
     });
   }
 
-  // Verify plant exists and user owns it
-  const plant = dbInstance.prepare('SELECT user_id FROM plants WHERE id = ?').get(plantId) as
-    | { user_id: number }
-    | undefined;
+  const plant = dbInstance.prepare('SELECT id FROM plants WHERE id = ?').get(plantId);
   if (!plant) {
     throw createError({
       statusCode: 404,
       message: 'Plant not found',
     });
   }
-  if (plant.user_id !== user.id) {
-    throw createError({
-      statusCode: 403,
-      message: "Not authorized to modify this plant's schedule",
-    });
-  }
-
   try {
     const body = await readBody(event);
 
     // Check if a schedule already exists for this plant
     const existingSchedule = dbInstance
-      .prepare(
+      .prepare<[number], { id: number }>(
         `
       SELECT id FROM care_schedules WHERE plant_id = ?
     `

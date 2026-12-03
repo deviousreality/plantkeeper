@@ -3,9 +3,8 @@ import { db } from '~/server/utils/db';
 import { requireAuth } from '~/server/utils/session';
 
 export default defineEventHandler(async (event) => {
-  // Get authenticated user from session
-  const user = await requireAuth(db, event);
-  const plantId = parseInt(event.context.params.id);
+  await requireAuth(db, event);
+  const plantId = parseInt(event.context.params?.id ?? '');
 
   if (!plantId) {
     throw createError({
@@ -15,18 +14,11 @@ export default defineEventHandler(async (event) => {
   }
 
   try {
-    // Verify plant ownership before returning schedule
-    const plant = db.prepare('SELECT user_id FROM plants WHERE id = ?').get(plantId) as { user_id: number } | undefined;
+    const plant = db.prepare('SELECT id FROM plants WHERE id = ?').get(plantId);
     if (!plant) {
       throw createError({
         statusCode: 404,
         message: 'Plant not found',
-      });
-    }
-    if (plant.user_id !== user.id) {
-      throw createError({
-        statusCode: 403,
-        message: "Not authorized to access this plant's schedule",
       });
     }
     // Get the care schedule for this plant
@@ -41,6 +33,7 @@ export default defineEventHandler(async (event) => {
 
     return schedule || null;
   } catch (error) {
+    if (error && typeof error === 'object' && 'statusCode' in error) throw error;
     console.error(
       `Error fetching care schedule for plant ${plantId}:`,
       error instanceof Error ? error.message : String(error)

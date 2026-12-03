@@ -7,9 +7,7 @@ import type { H3Event } from 'h3';
 
 export async function handler(event: H3Event, dbInstance = db) {
   const context = 'photos';
-  // Get authenticated user from session
-  const user = await requireAuth(dbInstance, event);
-  const userId = user.id;
+  await requireAuth(dbInstance, event);
 
   try {
     const PlantTableRows = dbInstance
@@ -22,11 +20,10 @@ export async function handler(event: H3Event, dbInstance = db) {
       FROM plants p
       -- LEFT JOIN care_schedules cs ON p.id = cs.plant_id
       LEFT JOIN personal_plants pp ON p.id = pp.plant_id
-      WHERE p.user_id = ?
       ORDER BY p.is_favorite DESC, p.name
     `
       )
-      .all(userId) as PlantTableRow[];
+      .all() as PlantTableRow[];
 
     // Convert all plant rows to proper application types
     const plants = PlantTableRows.map((row) => plantTableRowToPlant(row));

@@ -7,8 +7,7 @@ import { requireAuth } from '~/server/utils/session';
 import type { H3Event } from 'h3';
 
 export async function handler(event: H3Event, dbInstance = db) {
-  // Get authenticated user from session
-  const user = await requireAuth(dbInstance, event);
+  await requireAuth(dbInstance, event);
 
   // Get propagation ID from URL
   const id = event.context.params?.id;
@@ -19,22 +18,22 @@ export async function handler(event: H3Event, dbInstance = db) {
     });
   }
 
-  // Verify propagation record exists and user owns the plant
+  // Verify the propagation record exists
   const existingPropagation = dbInstance
     .prepare(
       `
       SELECT pp.id
       FROM plant_propagation pp
       JOIN plants p ON pp.plant_id = p.id
-      WHERE pp.id = ? AND p.user_id = ?
+      WHERE pp.id = ?
     `
     )
-    .get(id, user.id);
+    .get(id);
 
   if (!existingPropagation) {
     throw createError({
       statusCode: 404,
-      message: 'Propagation record not found or you do not have permission to delete it',
+      message: 'Propagation record not found',
     });
   }
 

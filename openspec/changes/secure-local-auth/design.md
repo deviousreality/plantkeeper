@@ -26,6 +26,10 @@ Keep one server-side `requireAuth` boundary for protected application routes, ba
 
 Plant data still needs a stable creator identity. Evaluate Better Auth's numeric ID generation against the chosen SQLite adapter and its runtime types; otherwise use an explicit stable mapping. Do not convert an ID with an unsafe or lossy cast. A login session identifies a user; its identifier must remain stable for creator-only deletion.
 
+Use a separate numeric creator table linked to Better Auth's string user IDs. Rebuild the plant ownership foreign key while retaining existing plant and legacy creator IDs; legacy accounts are not automatically linked to new authentication identities. Because SQLite requires foreign-key enforcement to be disabled outside the rebuild transaction, check for existing violations first, rebuild atomically, verify foreign keys before commit, and restore enforcement afterward. Abort without changing the database if existing violations are found. Preserve existing plant indexes and triggers, and reject rollback when new authentication identities would lose their creator mappings.
+
+The new authentication system must be activated only against a fresh database. Existing databases and their legacy owners are retained for backup and rollback, not linked to new accounts or used as the new shared collection. Require an explicit fresh-database initialization and fail closed if an operator attempts to enable the new authentication system on a legacy database.
+
 Alternative: keep the bespoke session system. Better Auth reduces custom authentication code and provides maintained sessions and rate limiting, though integration and schema work remain.
 
 ### Passwords and throttling
@@ -33,6 +37,12 @@ Alternative: keep the bespoke session system. Better Auth reduces custom authent
 Use an operator-controlled minimum length with a default of eight characters, validate configuration at startup, and enforce the same policy for registration, password change, and administrator resets. Expose the configured minimum to the registration and password-change UI; server validation is authoritative. Permit long passphrases, whitespace, and Unicode; do not silently truncate. Check passwords against a locally available common-password blocklist, without requiring an external service. Raising the minimum applies to newly set passwords, not existing sign-ins. Better Auth uses scrypt by default; verify its cost against current guidance and available server resources, and choose a supported memory-hard configuration if needed.
 
 Configure the actual username sign-in route for ten requests per client IP per fifteen minutes, returning a retry indication. Better Auth limits requests, not only failed attempts, so successful attempts count too. Use SQLite-backed rate-limit storage and test concurrent requests and restart persistence. The proxy must replace or sanitize client-supplied forwarding headers, and Better Auth must trust only the actual proxy; do not assume an untrusted forwarded IP is genuine. A single shared IP can temporarily affect multiple users.
+
+The Nitro authentication entry point must pass every request through `createProxyAuthRequest` before invoking Better Auth. That boundary accepts only loopback peers and requires a single valid `X-PlantKeeper-Client-IP` header; Caddy must overwrite that header with its connection's `{remote_host}`, never forward a client-supplied value. Nitro must bind to loopback. Local processes able to connect to the Nitro port are part of the trusted host boundary. This proxy boundary is not active until the new handler is mounted.
+
+Password verification can overlap a reset performed by a separate console process. Before releasing a successful username sign-in response, the authentication boundary must recheck the account's password hash against the value observed before verification. If it changed, the boundary must revoke the just-created session and reject the response. The check and conditional revocation must be serialized with the reset transaction, and no alternate sign-in route or direct authentication API may bypass the boundary.
+
+Better Auth's password-change handler can also overlap a reset and overwrite the reset credential after verifying the old password. Do not expose that handler. An application endpoint must authenticate the session and enforce CSRF, then use an atomic password-change operation that rechecks both the current credential hash and the live session inside the update transaction. Clear the must-change state in that same transaction; an intervening reset causes the change to fail.
 
 Alternative: in-memory throttling is simpler but resets with PM2 restarts and would not generalize to multiple processes.
 
@@ -46,7 +56,7 @@ Alternative: creator-only editing conflicts with the requested shared collection
 
 ### CSRF protection across authentication and application routes
 
-Serve the SPA and API from one explicit HTTPS origin. Retain Better Auth's built-in origin and CSRF checks for requests handled by its HTTP handler. For the existing Nitro API, use a session-bound synchronizer token on unsafe browser requests, including multipart uploads, with trusted-origin validation and SameSite cookies as defense in depth. Cover unauthenticated login and registration using Better Auth's own protections. Reject missing or invalid protections before mutation and do not allow state-changing GET requests. Do not assume CORS or SameSite alone prevents CSRF.
+Serve the SPA and API from one explicit HTTPS origin. The authentication HTTP boundary requires this exact configured Origin on every exposed POST, in addition to Better Auth's own protections. For the existing Nitro API, use a session-bound synchronizer token on unsafe browser requests, including multipart uploads, with trusted-origin validation and SameSite cookies as defense in depth. Reject missing or invalid protections before mutation and do not allow state-changing GET requests. Do not assume CORS or SameSite alone prevents CSRF.
 
 The token delivery and client request helper must cover all write call sites, including photo uploads, without leaking tokens in URLs or logs. Direct server-side calls into authentication APIs do not automatically inherit HTTP handler CSRF or rate-limit checks.
 

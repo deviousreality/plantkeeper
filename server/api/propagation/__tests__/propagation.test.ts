@@ -52,6 +52,53 @@ function insertPropagation(
   );
 }
 
+describe('shared propagation collection', async () => {
+  let dbInstance: Database;
+  useH3TestUtils();
+  const listHandler = await import('../index.get');
+  const createHandler = await import('../index.post');
+  const plantHandler = await import('../../plants/[id]/propagation.get');
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    dbInstance = useDBTestUtils();
+    insertOtherUser(dbInstance);
+    insertPlantForUser(dbInstance, 2, 2, 'Other Plant');
+  });
+
+  afterEach(() => dbInstance.close());
+
+  it('creates and lists propagation for another user, preserving zero counts and notes', async () => {
+    const createEvent = createMockH3Event({
+      body: { plantId: 2, propType: 1, propDate: '2025-01-01', currentCount: 0, zeroCoutNotes: 'None survived' },
+    });
+    await expect(createHandler.default(createEvent)).resolves.toMatchObject({
+      success: true,
+      data: { plantId: 2, currentCount: 0, zeroCoutNotes: 'None survived' },
+    });
+    const listEvent = createMockH3Event({ query: {} });
+    await expect(listHandler.default(listEvent)).resolves.toMatchObject({
+      data: [{ plantId: 2, plantName: 'Other Plant', currentCount: 0, zeroCoutNotes: 'None survived' }],
+    });
+    const plantEvent = createMockH3Event({ params: { id: '2' } });
+    await expect(plantHandler.handler(plantEvent, dbInstance)).resolves.toMatchObject({
+      data: [{ plantId: 2, zeroCoutNotes: 'None survived' }],
+    });
+  });
+
+  it('denies unauthenticated collection, creation, and per-plant requests', async () => {
+    const { requireAuth } = await import('~/server/utils/session');
+    const unauthorized = Object.assign(new Error('Unauthorized'), { statusCode: 401 });
+    const event = createMockH3Event({ params: { id: '2' } });
+    vi.mocked(requireAuth).mockRejectedValueOnce(unauthorized);
+    await expect(listHandler.default(event)).rejects.toMatchObject({ statusCode: 401 });
+    vi.mocked(requireAuth).mockRejectedValueOnce(unauthorized);
+    await expect(createHandler.default(event)).rejects.toMatchObject({ statusCode: 401 });
+    vi.mocked(requireAuth).mockRejectedValueOnce(unauthorized);
+    await expect(plantHandler.handler(event, dbInstance)).rejects.toMatchObject({ statusCode: 401 });
+  });
+});
+
 describe('GET /api/propagation/[id]', async () => {
   let dbInstance: Database;
   useH3TestUtils();
@@ -89,16 +136,16 @@ describe('GET /api/propagation/[id]', async () => {
     });
   });
 
-  it('returns 404 when user does not own the plant', async () => {
+  it("returns a record for another user's plant", async () => {
     insertOtherUser(dbInstance);
     insertPlantForUser(dbInstance, 2, 2, 'Other Plant');
     insertPropagation(dbInstance, 99, 2, 1, '2025-01-01');
 
     const event = createMockH3Event({ params: { id: '99' } });
 
-    await expect(getHandler.handler(event, dbInstance)).rejects.toMatchObject({
-      statusCode: 404,
-      message: 'Propagation record not found',
+    await expect(getHandler.handler(event, dbInstance)).resolves.toMatchObject({
+      success: true,
+      data: { id: 99, plantId: 2 },
     });
   });
 
@@ -196,19 +243,19 @@ describe('PUT /api/propagation/[id]', async () => {
     });
   });
 
-  it('returns 404 for record not owned by user', async () => {
+  it("updates another user's propagation record", async () => {
     insertOtherUser(dbInstance);
     insertPlantForUser(dbInstance, 2, 2, 'Other Plant');
     insertPropagation(dbInstance, 99, 2, 1, '2025-01-01');
 
     const event = createMockH3Event({
       params: { id: '99' },
-      body: { plantId: 2, propType: 1, propDate: '2025-06-01' },
+      body: { plantId: 2, propType: 1, propDate: '2025-06-01', zeroCoutNotes: 'None survived' },
     });
 
-    await expect(putHandler.handler(event, dbInstance)).rejects.toMatchObject({
-      statusCode: 404,
-      message: 'Propagation record not found or you do not have permission to update it',
+    await expect(putHandler.handler(event, dbInstance)).resolves.toMatchObject({
+      success: true,
+      data: { id: 99, propDate: '2025-06-01', zeroCoutNotes: 'None survived' },
     });
   });
 
@@ -270,17 +317,15 @@ describe('DELETE /api/propagation/[id]', async () => {
     });
   });
 
-  it('returns 404 for record not owned by user', async () => {
+  it("deletes another user's propagation record", async () => {
     insertOtherUser(dbInstance);
     insertPlantForUser(dbInstance, 2, 2, 'Other Plant');
     insertPropagation(dbInstance, 99, 2, 1, '2025-01-01');
 
     const event = createMockH3Event({ params: { id: '99' } });
 
-    await expect(deleteHandler.handler(event, dbInstance)).rejects.toMatchObject({
-      statusCode: 404,
-      message: 'Propagation record not found or you do not have permission to delete it',
-    });
+    await expect(deleteHandler.handler(event, dbInstance)).resolves.toMatchObject({ success: true });
+    expect(dbInstance.prepare('SELECT id FROM plant_propagation WHERE id = ?').get(99)).toBeUndefined();
   });
 
   it('successfully deletes propagation record', async () => {

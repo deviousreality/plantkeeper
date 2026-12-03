@@ -46,7 +46,7 @@
             <v-card-title class="d-flex justify-space-between align-center">
               <span>{{ species }} Care Guide</span>
               <v-btn
-                v-if="isAdmin"
+                v-if="canEdit"
                 size="small"
                 color="primary"
                 prepend-icon="mdi-plus"
@@ -72,7 +72,7 @@
                 <v-list-item-subtitle v-if="tip.source"> Source: {{ tip.source }} </v-list-item-subtitle>
 
                 <template
-                  v-if="isAdmin"
+                  v-if="canEdit"
                   #append>
                   <v-btn
                     icon="mdi-delete"
@@ -101,7 +101,7 @@
           {{ search ? 'Try a different search term.' : 'No care tips available yet.' }}
         </p>
         <v-btn
-          v-if="isAdmin"
+          v-if="canEdit"
           color="primary"
           @click="openTipDialog()">
           Add The First Tip
@@ -187,6 +187,7 @@
 
 <script setup lang="ts">
 import type { CareTip } from '~/types/database';
+import { csrfHeaders } from '~/utils/csrf-client';
 
 definePageMeta({
   middleware: 'auth',
@@ -221,10 +222,7 @@ const currentTip = ref<CareTipForm>({
   source: '',
 });
 
-// Check if user is an admin (for this demo purpose, let's add admin capability to user with ID 1)
-const isAdmin = computed<boolean>(() => {
-  return auth.user.value?.id === 1;
-});
+const canEdit = computed(() => auth.isAuthenticated.value);
 
 // Group tips by species
 const groupedTips = computed<Map<string, CareTip[]>>(() => {
@@ -302,6 +300,7 @@ async function saveTip(): Promise<void> {
   try {
     const response = await $fetch<CareTip>('/api/care-tips', {
       method: 'POST',
+      headers: await csrfHeaders(),
       body: currentTip.value,
     });
 
@@ -342,6 +341,7 @@ async function confirmDeleteTip(): Promise<void> {
   try {
     await $fetch(`/api/care-tips/${tipToDelete.value}`, {
       method: 'DELETE',
+      headers: await csrfHeaders(),
     });
 
     // Remove tip from our list

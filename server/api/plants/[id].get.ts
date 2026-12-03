@@ -7,8 +7,7 @@ import { getRouterParams, type H3Event } from 'h3';
 
 const handler = async (event: H3Event, dbInstance = db) => {
   const context = 'photos';
-  // Get authenticated user from session
-  const user = await requireAuth(dbInstance, event);
+  await requireAuth(dbInstance, event);
   const params = getRouterParams(event);
   const plant_id = parseInt(params['id'] as string);
 
@@ -34,14 +33,6 @@ const handler = async (event: H3Event, dbInstance = db) => {
       throw createError({
         statusCode: 404,
         message: 'Plant not found',
-      });
-    }
-
-    // Verify the authenticated user owns this plant
-    if (PlantTableRow.user_id !== user.id) {
-      throw createError({
-        statusCode: 403,
-        message: 'Not authorized to view this plant',
       });
     }
 

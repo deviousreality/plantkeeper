@@ -8,8 +8,7 @@ import type { H3Event } from 'h3';
 
 export default defineEventHandler(async (event: H3Event) => {
   try {
-    // Get authenticated user from session
-    const user = await requireAuth(db, event);
+    await requireAuth(db, event);
 
     // Parse request body
     const body = await readBody(event);
@@ -36,13 +35,12 @@ export default defineEventHandler(async (event: H3Event) => {
       });
     }
 
-    // Verify user owns the plant
-    const plant = db.prepare('SELECT id FROM plants WHERE id = ? AND user_id = ?').get(body.plantId, user.id);
+    const plant = db.prepare('SELECT id FROM plants WHERE id = ?').get(body.plantId);
 
     if (!plant) {
       throw createError({
-        statusCode: 403,
-        message: 'You do not have permission to add propagation records for this plant',
+        statusCode: 404,
+        message: 'Plant not found',
       });
     }
 
@@ -60,7 +58,7 @@ export default defineEventHandler(async (event: H3Event) => {
         current_count,
         transplant_date,
         notes,
-        zero_cout_notes
+        zero_count_notes
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `
       )
@@ -70,8 +68,8 @@ export default defineEventHandler(async (event: H3Event) => {
         body.seedSource || null,
         body.cuttingSource || null,
         body.propDate,
-        body.initialCount || null,
-        body.currentCount || null,
+        body.initialCount ?? null,
+        body.currentCount ?? null,
         body.transplantDate || null,
         body.notes || null,
         body.zeroCoutNotes || null
@@ -93,7 +91,7 @@ export default defineEventHandler(async (event: H3Event) => {
       currentCount: record.current_count,
       transplantDate: record.transplant_date,
       notes: record.notes,
-      zeroCoutNotes: record.zero_cout_notes,
+      zeroCoutNotes: record.zero_count_notes,
     };
 
     return {
@@ -101,6 +99,7 @@ export default defineEventHandler(async (event: H3Event) => {
       data: mappedPropagation,
     };
   } catch (error) {
+    if (error && typeof error === 'object' && 'statusCode' in error) throw error;
     console.error('Error creating propagation record:', error instanceof Error ? error.message : String(error));
     throw createError({
       statusCode: 500,

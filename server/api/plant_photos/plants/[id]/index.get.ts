@@ -1,7 +1,9 @@
 // server/api/plants/[id].get.ts
 import { db, handleDatatableFetchError, validateFieldId } from '~/server/utils/db';
 import { plantPhotosTableRowsToPlantPhotos } from '~/server/utils/plant_photos.db';
-import { PlantPhotosSizeType, PlantPhotosTableRow } from '~/types/database';
+import { PlantPhotosSizeType } from '~/types/database';
+import type { PlantPhotosTableRow } from '~/types/database';
+import { getRouterParam } from 'h3';
 
 import { requireAuth } from '~/server/utils/session';
 

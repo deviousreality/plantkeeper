@@ -4,11 +4,11 @@
  */
 import { db } from '~/server/utils/db';
 import { requireAuth } from '~/server/utils/session';
+import { propagationWithPlantToResponse, type PropagationWithPlantRow } from '~/server/utils/propagation';
 import type { H3Event } from 'h3';
 
 export async function handler(event: H3Event, dbInstance = db) {
-  // Get authenticated user from session
-  const user = await requireAuth(dbInstance, event);
+  await requireAuth(dbInstance, event);
 
   // Get propagation ID from URL
   const id = event.context.params?.id;
@@ -21,7 +21,7 @@ export async function handler(event: H3Event, dbInstance = db) {
 
   // Fetch propagation record with plant information
   const propagation = dbInstance
-    .prepare(
+    .prepare<[string], PropagationWithPlantRow>(
       `
       SELECT 
         pp.*,
@@ -30,10 +30,10 @@ export async function handler(event: H3Event, dbInstance = db) {
       FROM plant_propagation pp
       JOIN plants p ON pp.plant_id = p.id
       LEFT JOIN plant_species ps ON p.species_id = ps.id
-      WHERE pp.id = ? AND p.user_id = ?
+      WHERE pp.id = ?
     `
     )
-    .get(id, user.id);
+    .get(id);
 
   if (!propagation) {
     throw createError({
@@ -43,21 +43,9 @@ export async function handler(event: H3Event, dbInstance = db) {
   }
 
   // Map DB column names to camelCase for frontend
-  const record = propagation as Record<string, any>;
   const mappedPropagation = {
-    id: record.id,
-    plantId: record.plant_id,
-    plantName: record.plantName,
-    species: record.species,
-    propType: record.prop_type,
-    seedSource: record.seed_source,
-    cuttingSource: record.cutting_source,
-    propDate: record.prop_date,
-    initialCount: record.initial_count,
-    currentCount: record.current_count,
-    transplantDate: record.transplant_date,
-    notes: record.notes,
-    zeroCountNotes: record.zero_count_notes,
+    ...propagationWithPlantToResponse(propagation),
+    zeroCountNotes: propagation.zero_count_notes,
   };
 
   return {

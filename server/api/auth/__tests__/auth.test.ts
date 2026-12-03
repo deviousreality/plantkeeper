@@ -1,473 +1,177 @@
-import { describe, expect, vi, it, beforeEach, afterEach } from 'vitest';
-import { useDBTestUtils, useH3TestUtils } from '~/test/setup';
-import { createMockH3Event } from '~/test/mocks/h3-events';
-import { Database } from 'better-sqlite3';
-import bcrypt from 'bcryptjs';
-import type { H3Event } from 'h3';
+// @vitest-environment node
+import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import Database from 'better-sqlite3';
+import { createApp, createError, createRouter, defineEventHandler, readBody, readMultipartFormData, toNodeListener } from 'h3';
+import { describe, expect, it, vi } from 'vitest';
+import { buildTables } from '~/server/utils/db_build';
+import { runMigrations } from '~/server/utils/migrations';
+import { bootstrapAdministrator } from '~/server/utils/auth-bootstrap';
 
-// Mock session utilities
-const mockCreateSession = vi.fn();
-const mockSetSessionCookie = vi.fn();
-const mockDeleteSession = vi.fn();
-const mockClearSessionCookie = vi.fn();
-const mockGetSessionIdFromCookie = vi.fn();
-const mockGetCurrentUser = vi.fn();
+describe('mounted authentication and application security', () => {
+  it('protects real HTTP routes, writes, uploads, recovery, and logout', async () => {
+    const origin = 'https://plantkeeper.example.test';
+    const secret = randomBytes(32).toString('base64');
+    vi.stubEnv('BETTER_AUTH_URL', origin);
+    vi.stubEnv('BETTER_AUTH_SECRET', secret);
+    vi.stubEnv('PASSWORD_MIN_LENGTH', '8');
+    vi.stubGlobal('defineEventHandler', defineEventHandler);
+    vi.stubGlobal('readBody', readBody);
+    vi.stubGlobal('readMultipartFormData', readMultipartFormData);
+    vi.stubGlobal('createError', createError);
 
-vi.mock('~/server/utils/session', () => ({
-  createSession: mockCreateSession,
-  setSessionCookie: mockSetSessionCookie,
-  deleteSession: mockDeleteSession,
-  clearSessionCookie: mockClearSessionCookie,
-  getSessionIdFromCookie: mockGetSessionIdFromCookie,
-  getCurrentUser: mockGetCurrentUser,
-}));
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    buildTables(db);
+    await runMigrations(db, 'up');
+    db.prepare("INSERT INTO database_metadata (key, value) VALUES ('auth_database', 'fresh-v1')").run();
+    vi.stubGlobal('db', db);
+    const auth = (await import('../[...all]')).default;
+    const csrfMiddleware = (await import('~/server/middleware/csrf')).default;
+    const session = (await import('~/server/api/security/session.get')).default;
+    const csrf = (await import('~/server/api/security/csrf.get')).default;
+    const password = (await import('~/server/api/security/password.post')).default;
+    const adminReset = (await import('~/server/api/security/admin-reset.post')).default;
+    const createPlant = (await import('~/server/api/plants/index.post')).default;
+    const updatePlant = (await import('~/server/api/plants/[id].put')).default;
+    const deletePlant = (await import('~/server/api/plants/[id].delete')).default;
+    const uploadPhoto = (await import('~/server/api/plant_photos/index.post')).default;
 
-describe('POST /api/auth/login', async () => {
-  let dbInstance: Database;
-  useH3TestUtils();
-
-  beforeEach(async () => {
-    vi.clearAllMocks();
-    dbInstance = useDBTestUtils({ skipUserSeed: true });
-
-    // Create test user with hashed password
-    const hashedPassword = await bcrypt.hash('password123', 10);
-    dbInstance
-      .prepare('INSERT INTO users (username, password, email) VALUES (?, ?, ?)')
-      .run('testuser', hashedPassword, 'testuser@example.com');
-
-    // Setup mock session creation
-    mockCreateSession.mockResolvedValue({
-      id: 'mock-session-id',
-      userId: 1,
-      expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000,
-    });
-  });
-
-  afterEach(() => {
-    dbInstance.close();
-  });
-
-  const handler = await import('../login.post');
-
-  it('should login successfully with valid credentials and create session', async () => {
-    const event = createMockH3Event({
-      body: {
-        username: 'testuser',
-        password: 'password123',
-      },
-    }) as H3Event;
-
-    const response = (await handler.default(event, dbInstance)) as any;
-
-    expect(response).toBeDefined();
-    expect(response.id).toBe(1);
-    expect(response.username).toBe('testuser');
-    expect(response.email).toBe('testuser@example.com');
-
-    // Verify session was created
-    expect(mockCreateSession).toHaveBeenCalledWith(dbInstance, 1);
-
-    // Verify session cookie was set
-    expect(mockSetSessionCookie).toHaveBeenCalledWith(event, 'mock-session-id', expect.any(Number));
-  });
-
-  it('should return 400 if username is missing', async () => {
-    const event = createMockH3Event({
-      body: {
-        password: 'password123',
-      },
-    }) as H3Event;
-
-    await expect(handler.default(event, dbInstance)).rejects.toMatchObject({
-      statusCode: 400,
-      message: 'Username and password are required',
-    });
-
-    expect(mockCreateSession).not.toHaveBeenCalled();
-  });
-
-  it('should return 400 if password is missing', async () => {
-    const event = createMockH3Event({
-      body: {
-        username: 'testuser',
-      },
-    }) as H3Event;
-
-    await expect(handler.default(event, dbInstance)).rejects.toMatchObject({
-      statusCode: 400,
-      message: 'Username and password are required',
-    });
-
-    expect(mockCreateSession).not.toHaveBeenCalled();
-  });
-
-  it('should return 401 if user does not exist', async () => {
-    const event = createMockH3Event({
-      body: {
-        username: 'nonexistent',
-        password: 'password123',
-      },
-    }) as H3Event;
-
-    await expect(handler.default(event, dbInstance)).rejects.toMatchObject({
-      statusCode: 401,
-      message: 'Invalid credentials',
-    });
-
-    expect(mockCreateSession).not.toHaveBeenCalled();
-  });
-
-  it('should return 401 if password is incorrect', async () => {
-    const event = createMockH3Event({
-      body: {
-        username: 'testuser',
-        password: 'wrongpassword',
-      },
-    }) as H3Event;
-
-    await expect(handler.default(event, dbInstance)).rejects.toMatchObject({
-      statusCode: 401,
-      message: 'Invalid credentials',
-    });
-
-    expect(mockCreateSession).not.toHaveBeenCalled();
-  });
-
-  it('should not include password in response', async () => {
-    const event = createMockH3Event({
-      body: {
-        username: 'testuser',
-        password: 'password123',
-      },
-    }) as H3Event;
-
-    const response = (await handler.default(event, dbInstance)) as any;
-
-    expect(response.password).toBeUndefined();
-  });
-
-  it('should login successfully with case-insensitive username', async () => {
-    const event = createMockH3Event({
-      body: {
-        username: 'TestUser', // Different case than 'testuser'
-        password: 'password123',
-      },
-    }) as H3Event;
-
-    const response = (await handler.default(event, dbInstance)) as any;
-
-    expect(response).toBeDefined();
-    expect(response.id).toBe(1);
-    expect(response.username).toBe('testuser'); // Username stored in lowercase
-    expect(response.email).toBe('testuser@example.com');
-
-    // Verify session was created
-    expect(mockCreateSession).toHaveBeenCalledWith(dbInstance, 1);
-  });
-
-  it('should login successfully with uppercase username', async () => {
-    const event = createMockH3Event({
-      body: {
-        username: 'TESTUSER', // All uppercase
-        password: 'password123',
-      },
-    }) as H3Event;
-
-    const response = (await handler.default(event, dbInstance)) as any;
-
-    expect(response).toBeDefined();
-    expect(response.id).toBe(1);
-    expect(response.username).toBe('testuser'); // Username stored in lowercase
-  });
-});
-
-describe('POST /api/auth/logout', async () => {
-  useH3TestUtils();
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  const handler = await import('../logout.post');
-
-  it('should delete session and clear cookie when session exists', async () => {
-    mockGetSessionIdFromCookie.mockReturnValue('test-session-id');
-
-    const event = createMockH3Event({}) as H3Event;
-    const response = await handler.default(event);
-
-    expect(response).toEqual({ success: true });
-    expect(mockDeleteSession).toHaveBeenCalledWith(expect.any(Object), 'test-session-id');
-    expect(mockClearSessionCookie).toHaveBeenCalledWith(event);
-  });
-
-  it('should clear cookie even when no session exists', async () => {
-    mockGetSessionIdFromCookie.mockReturnValue(null);
-
-    const event = createMockH3Event({}) as H3Event;
-    const response = await handler.default(event);
-
-    expect(response).toEqual({ success: true });
-    expect(mockDeleteSession).not.toHaveBeenCalled();
-    expect(mockClearSessionCookie).toHaveBeenCalledWith(event);
-  });
-});
-
-describe('GET /api/auth/session', async () => {
-  useH3TestUtils();
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  const handler = await import('../session.get');
-
-  it('should return user when authenticated', async () => {
-    const mockUser = {
-      id: 1,
-      username: 'testuser',
-      email: 'test@example.com',
+    const app = createApp();
+    const router = createRouter();
+    router.use('/api/auth/**', auth);
+    router.get('/api/security/session', session);
+    router.get('/api/security/csrf', csrf);
+    router.post('/api/security/password', password);
+    router.post('/api/security/admin-reset', adminReset);
+    router.post('/api/plants', createPlant);
+    router.put('/api/plants/:id', updatePlant);
+    router.delete('/api/plants/:id', deletePlant);
+    router.post('/api/plant_photos', uploadPhoto);
+    app.use(csrfMiddleware);
+    app.use(router);
+    const server = createServer(toNodeListener(app));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Test server did not start');
+    const base = `http://127.0.0.1:${address.port}`;
+    const call = (path: string, init: RequestInit = {}) => {
+      const headers = new Headers(init.headers);
+      headers.set('host', 'plantkeeper.example.test');
+      headers.set('x-forwarded-proto', 'https');
+      headers.set('x-plantkeeper-client-ip', '192.0.2.1');
+      return fetch(`${base}${path}`, { ...init, headers });
     };
-    mockGetCurrentUser.mockResolvedValue(mockUser);
-
-    const event = createMockH3Event({}) as H3Event;
-    const response = await handler.default(event);
-
-    expect(response).toEqual(mockUser);
-    expect(mockGetCurrentUser).toHaveBeenCalledWith(expect.any(Object), event);
-  });
-
-  it('should return null when not authenticated', async () => {
-    mockGetCurrentUser.mockResolvedValue(null);
-
-    const event = createMockH3Event({}) as H3Event;
-    const response = await handler.default(event);
-
-    expect(response).toBeNull();
-    expect(mockGetCurrentUser).toHaveBeenCalledWith(expect.any(Object), event);
-  });
-});
-
-describe('POST /api/auth/register', async () => {
-  let dbInstance: Database;
-  useH3TestUtils();
-
-  beforeEach(async () => {
-    vi.clearAllMocks();
-    dbInstance = useDBTestUtils({ skipUserSeed: true });
-
-    // Setup mock session creation
-    mockCreateSession.mockResolvedValue({
-      id: 'mock-session-id',
-      userId: 1,
-      expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    const jsonHeaders = (cookie?: string, token?: string, requestOrigin = origin) => ({
+      origin: requestOrigin,
+      'content-type': 'application/json',
+      ...(cookie ? { cookie } : {}),
+      ...(token ? { 'x-csrf-token': token } : {}),
     });
-  });
+    async function register(username: string) {
+      const result = await call('/api/auth/sign-up/email', {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify({ username, name: username, email: `${username}@example.test`, password: 'a secure passphrase' }),
+      });
+      expect(result.status).toBe(200);
+      const cookie = result.headers.get('set-cookie')?.split(';')[0];
+      if (!cookie) throw new Error('Missing session cookie');
+      return cookie;
+    }
+    async function token(cookie: string): Promise<string> {
+      const response = await call('/api/security/csrf', { headers: { cookie } });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      return (await response.json() as { token: string }).token;
+    }
+    try {
+      for (const path of ['login', 'register', 'logout', 'session', 'change-password', 'admin/set-user-password']) {
+        expect((await call(`/api/auth/${path}`, { method: 'POST', headers: jsonHeaders(), body: '{}' })).status).toBe(404);
+      }
+      expect((await call('/api/security/session')).status).toBe(401);
+      expect((await call('/api/security/session', { headers: { cookie: 'plantkeeper_session=legacy' } })).status).toBe(401);
+      expect((await call('/api/auth/sign-up/email', {
+        method: 'POST',
+        headers: jsonHeaders(undefined, undefined, 'https://attacker.example'),
+        body: JSON.stringify({ username: 'attacker', name: 'attacker', email: 'attacker@example.test', password: 'a secure passphrase' }),
+      })).status).toBe(403);
+      const owner = await register('owner');
+      const other = await register('other');
+      const ownerToken = await token(owner);
+      const otherToken = await token(other);
+      const body = JSON.stringify({ name: 'Shared plant' });
+      for (const headers of [jsonHeaders(owner), jsonHeaders(owner, otherToken), jsonHeaders(owner, ownerToken, 'https://attacker.example')]) {
+        expect((await call('/api/plants', { method: 'POST', headers, body })).status).toBe(403);
+      }
+      expect(db.prepare('SELECT COUNT(*) AS count FROM plants').get()).toEqual({ count: 0 });
+      const created = await call('/api/plants', { method: 'POST', headers: jsonHeaders(owner, ownerToken), body });
+      expect(created.status).toBe(200);
+      const plant = await created.json() as { id: number; user_id: number };
+      expect((await call(`/api/plants/${plant.id}`, {
+        method: 'PUT', headers: jsonHeaders(other, otherToken), body: JSON.stringify({ name: 'Edited plant' }),
+      })).status).toBe(200);
+      expect(db.prepare('SELECT name, user_id FROM plants WHERE id = ?').get(plant.id)).toEqual({
+        name: 'Edited plant', user_id: plant.user_id,
+      });
+      expect((await call(`/api/plants/${plant.id}`, { method: 'DELETE', headers: jsonHeaders(other, otherToken) })).status).toBe(403);
 
-  afterEach(() => {
-    dbInstance.close();
-  });
+      const sharp = (await import('sharp')).default;
+      const image = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#00ff00' } }).png().toBuffer();
+      const makeForm = () => {
+        const form = new FormData();
+        form.append('plant_id', String(plant.id));
+        form.append('image', new Blob([new Uint8Array(image)], { type: 'image/png' }), 'plant.png');
+        return form;
+      };
+      expect((await call('/api/plant_photos', {
+        method: 'POST', headers: { cookie: other, origin }, body: makeForm(),
+      })).status).toBe(403);
+      expect((await call('/api/plant_photos', {
+        method: 'POST', headers: { cookie: other, origin, 'x-csrf-token': otherToken }, body: makeForm(),
+      })).status).toBe(200);
+      expect(db.prepare('SELECT COUNT(*) AS count FROM plant_photos WHERE plant_id = ?').get(plant.id)).toEqual({ count: 3 });
 
-  const handler = await import('../register.post');
-
-  it('should register new user successfully', async () => {
-    const event = createMockH3Event({
-      body: {
-        username: 'newuser',
-        password: 'password123',
-        email: 'new@example.com',
-      },
-    }) as H3Event;
-
-    const response = (await handler.default(event)) as any;
-
-    expect(response).toBeDefined();
-    expect(response.id).toBeGreaterThan(0);
-    expect(response.username).toBe('newuser');
-    expect(response.email).toBe('new@example.com');
-
-    // Verify user was created in database with lowercase username
-    const user = dbInstance.prepare('SELECT * FROM users WHERE username = ?').get('newuser') as any;
-    expect(user).toBeDefined();
-    expect(user.username).toBe('newuser');
-    expect(user.password).not.toBe('password123'); // Should be hashed
-
-    // Verify session was created with db parameter
-    expect(mockCreateSession).toHaveBeenCalledWith(dbInstance, expect.any(Number));
-
-    // Verify session cookie was set
-    expect(mockSetSessionCookie).toHaveBeenCalledWith(event, 'mock-session-id', expect.any(Number));
-  });
-
-  it('should return 400 if username is missing', async () => {
-    const event = createMockH3Event({
-      body: {
-        password: 'password123',
-      },
-    }) as H3Event;
-
-    await expect(handler.default(event)).rejects.toMatchObject({
-      statusCode: 400,
-      message: 'Username and password are required',
-    });
-  });
-
-  it('should return 400 if password is missing', async () => {
-    const event = createMockH3Event({
-      body: {
-        username: 'newuser',
-      },
-    }) as H3Event;
-
-    await expect(handler.default(event)).rejects.toMatchObject({
-      statusCode: 400,
-      message: 'Username and password are required',
-    });
-  });
-
-  it('should return 409 if username already exists', async () => {
-    // Create existing user
-    dbInstance.prepare('INSERT INTO users (username, password) VALUES (?, ?)').run('existinguser', 'hashedpassword');
-
-    const event = createMockH3Event({
-      body: {
-        username: 'existinguser',
-        password: 'password123',
-      },
-    }) as H3Event;
-
-    await expect(handler.default(event)).rejects.toMatchObject({
-      statusCode: 409,
-      statusMessage: 'Username or email already exists',
-    });
-  });
-
-  it('should return 409 if username already exists (case-insensitive)', async () => {
-    // Create existing user
-    dbInstance.prepare('INSERT INTO users (username, password) VALUES (?, ?)').run('existinguser', 'hashedpassword');
-
-    const event = createMockH3Event({
-      body: {
-        username: 'ExistingUser', // Different case - will be normalized to lowercase
-        password: 'password123',
-      },
-    }) as H3Event;
-
-    await expect(handler.default(event)).rejects.toMatchObject({
-      statusCode: 409,
-      statusMessage: 'Username or email already exists',
-    });
-  });
-
-  it('should return 409 if email already exists', async () => {
-    // Create existing user
-    dbInstance
-      .prepare('INSERT INTO users (username, password, email) VALUES (?, ?, ?)')
-      .run('existinguser', 'hashedpassword', 'existing@example.com');
-
-    const event = createMockH3Event({
-      body: {
-        username: 'newuser',
-        password: 'password123',
-        email: 'existing@example.com',
-      },
-    }) as H3Event;
-
-    await expect(handler.default(event)).rejects.toMatchObject({
-      statusCode: 409,
-      statusMessage: 'Username or email already exists',
-    });
-  });
-
-  it('should hash password before storing', async () => {
-    const event = createMockH3Event({
-      body: {
-        username: 'hashtest',
-        password: 'password123',
-      },
-    }) as H3Event;
-
-    await handler.default(event);
-
-    const user = dbInstance.prepare('SELECT password FROM users WHERE username = ?').get('hashtest') as any;
-
-    // Password should be hashed (bcrypt hashes start with $2)
-    expect(user.password).toMatch(/^\$2[aby]\$/);
-    expect(user.password).not.toBe('password123');
-  });
-
-  it('should handle optional email', async () => {
-    const event = createMockH3Event({
-      body: {
-        username: 'noemailuser',
-        password: 'password123',
-      },
-    }) as H3Event;
-
-    const response = (await handler.default(event)) as any;
-
-    expect(response).toBeDefined();
-    expect(response.username).toBe('noemailuser');
-  });
-
-  it('should normalize username to lowercase during registration', async () => {
-    const event = createMockH3Event({
-      body: {
-        username: 'MixedCaseUser',
-        password: 'password123',
-      },
-    }) as H3Event;
-
-    const response = (await handler.default(event)) as any;
-
-    expect(response).toBeDefined();
-    expect(response.username).toBe('mixedcaseuser'); // Should be lowercase
-
-    // Verify database has lowercase
-    const user = dbInstance.prepare('SELECT * FROM users WHERE username = ?').get('mixedcaseuser') as any;
-    expect(user).toBeDefined();
-    expect(user.username).toBe('mixedcaseuser');
-  });
-
-  it('should return 400 if password is shorter than 6 characters', async () => {
-    const event = createMockH3Event({
-      body: {
-        username: 'newuser',
-        password: '12345',
-      },
-    }) as H3Event;
-
-    await expect(handler.default(event)).rejects.toMatchObject({
-      statusCode: 400,
-      message: 'Password must be at least 6 characters long',
-    });
-  });
-
-  it('should accept a password that is exactly 6 characters', async () => {
-    const event = createMockH3Event({
-      body: {
-        username: 'sixcharuser',
-        password: '123456',
-      },
-    }) as H3Event;
-
-    const response = (await handler.default(event)) as any;
-    expect(response).toBeDefined();
-    expect(response.username).toBe('sixcharuser');
-  });
-
-  it('should return 400 if password is a single character', async () => {
-    const event = createMockH3Event({
-      body: {
-        username: 'newuser',
-        password: 'a',
-      },
-    }) as H3Event;
-
-    await expect(handler.default(event)).rejects.toMatchObject({
-      statusCode: 400,
-      message: 'Password must be at least 6 characters long',
-    });
-  });
+      expect((await call('/api/security/admin-reset', {
+        method: 'POST', headers: jsonHeaders(other, otherToken), body: JSON.stringify({ username: 'owner', newPassword: 'a temporary passphrase' }),
+      })).status).toBe(403);
+      bootstrapAdministrator(db, 'owner');
+      expect((await call('/api/security/admin-reset', {
+        method: 'POST', headers: jsonHeaders(owner, ownerToken),
+        body: JSON.stringify({ username: 'other', newPassword: 'a temporary passphrase' }),
+      })).status).toBe(200);
+      expect((await call('/api/security/session', { headers: { cookie: other } })).status).toBe(401);
+      const login = await call('/api/auth/sign-in/username', {
+        method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ username: 'OTHER', password: 'a temporary passphrase' }),
+      });
+      expect(login.status).toBe(200);
+      const restricted = login.headers.get('set-cookie')?.split(';')[0];
+      if (!restricted) throw new Error('Missing login cookie');
+      expect((await call('/api/security/session', { headers: { cookie: restricted } }).then((response) => response.json())).mustChangePassword).toBe(true);
+      expect((await call('/api/plants', {
+        method: 'POST', headers: jsonHeaders(restricted, await token(restricted)), body,
+      })).status).toBe(403);
+      expect((await call('/api/security/password', {
+        method: 'POST', headers: jsonHeaders(restricted, await token(restricted)),
+        body: JSON.stringify({ currentPassword: 'a temporary passphrase', newPassword: 'short' }),
+      })).status).toBe(400);
+      const changed = await call('/api/security/password', {
+        method: 'POST', headers: jsonHeaders(restricted, await token(restricted)),
+        body: JSON.stringify({ currentPassword: 'a temporary passphrase', newPassword: 'a replacement passphrase' }),
+      });
+      expect(changed.status).toBe(200);
+      expect((await call('/api/security/session', { headers: { cookie: restricted } }).then((response) => response.json())).mustChangePassword).toBe(false);
+      expect((await call(`/api/plants/${plant.id}`, { method: 'DELETE', headers: jsonHeaders(owner, ownerToken) })).status).toBe(200);
+      expect((await call('/api/auth/sign-out', {
+        method: 'POST', headers: jsonHeaders(owner, undefined, 'https://attacker.example'), body: '{}',
+      })).status).toBe(403);
+      expect((await call('/api/auth/sign-out', { method: 'POST', headers: jsonHeaders(owner), body: '{}' })).status).toBe(200);
+      expect((await call('/api/security/session', { headers: { cookie: owner } })).status).toBe(401);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      db.close();
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  }, 30_000);
 });

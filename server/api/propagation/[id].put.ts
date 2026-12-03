@@ -7,8 +7,7 @@ import { requireAuth } from '~/server/utils/session';
 import type { H3Event } from 'h3';
 
 export async function handler(event: H3Event, dbInstance = db) {
-  // Get authenticated user from session
-  const user = await requireAuth(dbInstance, event);
+  await requireAuth(dbInstance, event);
 
   // Get propagation ID from URL
   const id = event.context.params?.id;
@@ -44,33 +43,33 @@ export async function handler(event: H3Event, dbInstance = db) {
     });
   }
 
-  // Verify propagation record exists and user owns the plant
+  // Verify the propagation record exists
   const existingPropagation = dbInstance
     .prepare(
       `
       SELECT pp.id
       FROM plant_propagation pp
       JOIN plants p ON pp.plant_id = p.id
-      WHERE pp.id = ? AND p.user_id = ?
+      WHERE pp.id = ?
     `
     )
-    .get(id, user.id);
+    .get(id);
 
   if (!existingPropagation) {
     throw createError({
       statusCode: 404,
-      message: 'Propagation record not found or you do not have permission to update it',
+      message: 'Propagation record not found',
     });
   }
 
-  // Verify user owns the plant if plant ID has changed
+  // Verify the target plant exists
   if (body.plantId) {
-    const plant = dbInstance.prepare('SELECT id FROM plants WHERE id = ? AND user_id = ?').get(body.plantId, user.id);
+    const plant = dbInstance.prepare('SELECT id FROM plants WHERE id = ?').get(body.plantId);
 
     if (!plant) {
       throw createError({
-        statusCode: 403,
-        message: 'You do not have permission to assign this plant',
+        statusCode: 404,
+        message: 'Plant not found',
       });
     }
   }
@@ -98,11 +97,11 @@ export async function handler(event: H3Event, dbInstance = db) {
     body.seedSource || null,
     body.cuttingSource || null,
     body.propDate,
-    body.initialCount || null,
-    body.currentCount || null,
+    body.initialCount ?? null,
+    body.currentCount ?? null,
     body.transplantDate || null,
     body.notes || null,
-    body.zeroCountNotes || null,
+    body.zeroCoutNotes ?? body.zeroCountNotes ?? null,
     id
   );
 
@@ -138,6 +137,7 @@ export async function handler(event: H3Event, dbInstance = db) {
     transplantDate: record.transplant_date,
     notes: record.notes,
     zeroCountNotes: record.zero_count_notes,
+    zeroCoutNotes: record.zero_count_notes,
   };
 
   return {

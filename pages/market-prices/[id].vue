@@ -161,6 +161,7 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { Chart } from 'chart.js/auto';
 import type { Plant, MarketPrice } from '~/types';
+import { csrfHeaders } from '~/utils/csrf-client';
 
 definePageMeta({
   middleware: 'auth',
@@ -323,6 +324,7 @@ async function addNewPrice() {
     const response = await fetch(`/api/market-prices/${plantId}`, {
       method: 'POST',
       headers: {
+        ...(await csrfHeaders()),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -361,6 +363,7 @@ async function deletePrice() {
   try {
     const response = await fetch(`/api/market-prices/${plantId}/${selectedPrice.value.id}`, {
       method: 'DELETE',
+      headers: await csrfHeaders(),
     });
 
     if (!response.ok) {

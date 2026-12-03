@@ -26,12 +26,12 @@
         required />
 
       <v-alert
-        v-if="auth.error && auth.error.length > 0"
+        v-if="auth.error.value"
         type="error"
         class="mt-4"
         density="compact"
         variant="tonal">
-        {{ auth.error }}
+        {{ auth.error.value }}
       </v-alert>
 
       <v-card-actions class="mt-4">
@@ -98,6 +98,10 @@ async function handleLogin(): Promise<void> {
   try {
     const result = await auth.login(username.value, password.value);
     if (result.success) {
+      if (auth.user.value?.mustChangePassword) {
+        await navigateTo('/change-password');
+        return;
+      }
       // Redirect to intended page or default to /plants
       const redirectTo = getRedirectUrl(route.query['redirect']);
       await navigateTo(redirectTo);

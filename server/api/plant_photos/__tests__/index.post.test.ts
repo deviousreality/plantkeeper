@@ -5,13 +5,18 @@ import { type Database } from 'better-sqlite3';
 import FormData from 'form-data';
 import type { H3Error } from 'h3';
 
+const resizeHook = vi.hoisted(() => ({ callback: undefined as (() => void) | undefined }));
+
 vi.mock('sharp', () => {
   // Return a function that returns an object with a resize method,
   // which returns an object with a toBuffer method that resolves to the original buffer or a dummy buffer.
   return {
     default: (inputBuffer: Buffer) => ({
       resize: (width: number, height: number) => ({
-        toBuffer: async () => inputBuffer, // or Buffer.from('mocked image')
+        toBuffer: async () => {
+          resizeHook.callback?.();
+          return inputBuffer;
+        },
       }),
       toBuffer: async () => inputBuffer, // for direct toBuffer calls
     }),
@@ -31,7 +36,9 @@ describe('POST /api/plant_photos', async () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    resizeHook.callback = undefined;
     dbInstance = useDBTestUtils();
+    dbInstance.prepare('INSERT INTO plants (id, user_id, name) VALUES (1, 1, ?)').run('Test plant');
     await mockAuth(); // Mock authentication for session-based auth
   });
 
@@ -40,6 +47,63 @@ describe('POST /api/plant_photos', async () => {
   });
 
   const handler = await import('../index.post');
+  const photoGetHandler = await import('../../plants/[id]/photos.get');
+  const photoListHandler = await import('../plants/[id]/index.get');
+  const photoDeleteHandler = await import('../plants/[id]/[guid].delete');
+
+  it('lets an authenticated user upload and read photos on another user\'s plant', async () => {
+    dbInstance.prepare('INSERT INTO users (id, username, password, email) VALUES (2, ?, ?, ?)').run(
+      'other', 'password', 'other@example.com'
+    );
+    dbInstance.prepare('INSERT INTO plants (id, user_id, name) VALUES (2, 2, ?)').run('Other plant');
+    h3.readMultipartFormData.mockResolvedValue([
+      { name: 'plant_id', data: Buffer.from('2'), type: 'text/plain' },
+      { name: 'image', filename: 'test.png', data: tinyPng, type: 'image/png' },
+    ]);
+
+    await expect(handler.handler(createMockH3Event({}), dbInstance)).resolves.toMatchObject({ success: true });
+    const event = createMockH3Event({ params: { id: '2' } });
+    await expect(photoGetHandler.handler(event, dbInstance)).resolves.toMatchObject({
+      photos: [{ plant_id: 2, image: `data:image/png;base64,${tinyPng.toString('base64')}` }],
+    });
+    const photos = await photoListHandler.default(event);
+    expect(photos).toHaveLength(1);
+    const deleteEvent = createMockH3Event({ params: { id: '2', guid: photos![0].guid } });
+    await expect(photoDeleteHandler.default(deleteEvent)).resolves.toMatchObject({ success: true });
+    expect(dbInstance.prepare('SELECT COUNT(*) AS count FROM plant_photos WHERE plant_id = 2').get()).toEqual({ count: 0 });
+
+    const { requireAuth } = await import('~/server/utils/session');
+    vi.mocked(requireAuth).mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { statusCode: 401 }));
+    await expect(photoGetHandler.handler(event, dbInstance)).rejects.toMatchObject({ statusCode: 401 });
+    vi.mocked(requireAuth).mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { statusCode: 401 }));
+    await expect(handler.handler(event, dbInstance)).rejects.toMatchObject({ statusCode: 401 });
+    vi.mocked(requireAuth).mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { statusCode: 401 }));
+    await expect(photoDeleteHandler.default(deleteEvent)).rejects.toMatchObject({ statusCode: 401 });
+  });
+
+  it('does not create orphan photos when the plant is deleted during image processing', async () => {
+    h3.readMultipartFormData.mockResolvedValue([
+      { name: 'plant_id', data: Buffer.from('1'), type: 'text/plain' },
+      { name: 'image', filename: 'test.png', data: tinyPng, type: 'image/png' },
+    ]);
+    resizeHook.callback = () => {
+      dbInstance.prepare('DELETE FROM plants WHERE id = 1').run();
+      resizeHook.callback = undefined;
+    };
+
+    await expect(handler.handler(createMockH3Event({}), dbInstance)).rejects.toMatchObject({ statusCode: 404 });
+    expect(dbInstance.prepare('SELECT COUNT(*) AS count FROM plant_photos').get()).toEqual({ count: 0 });
+  });
+
+  it('rejects uploads for a deleted plant without creating photos', async () => {
+    h3.readMultipartFormData.mockResolvedValue([
+      { name: 'plant_id', data: Buffer.from('999'), type: 'text/plain' },
+      { name: 'image', filename: 'test.png', data: tinyPng, type: 'image/png' },
+    ]);
+
+    await expect(handler.handler(createMockH3Event({}), dbInstance)).rejects.toMatchObject({ statusCode: 404 });
+    expect(dbInstance.prepare('SELECT COUNT(*) AS count FROM plant_photos').get()).toEqual({ count: 0 });
+  });
 
   it('creates a new plant photo for valid request', async () => {
     const formData = new FormData();

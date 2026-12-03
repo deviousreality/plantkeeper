@@ -277,6 +277,9 @@
 
 <script setup lang="ts">
 import { PropagationType, type PlantPropagation } from '~/types/plant-models';
+import { csrfHeaders } from '~/utils/csrf-client';
+
+definePageMeta({ middleware: 'auth' });
 
 // State
 const propagations = ref<PlantPropagation[]>([]);
@@ -333,7 +336,10 @@ const dateRangeOptions = [
 ];
 
 const plantsOptions = ref<Array<{ title: string; value: number }>>([]);
-const speciesOptions = ref<Array<{ title: string; value: string }>>([]);
+const speciesOptions = computed(() => {
+  const species = new Set(propagations.value.map((item) => item.species).filter((value): value is string => !!value));
+  return Array.from(species, (value) => ({ title: value, value }));
+});
 
 // Computed
 const filteredPropagations = computed(() => {
@@ -409,11 +415,13 @@ async function savePropagation() {
     if (editMode.value && currentPropagation.value.id) {
       await $fetch(`/api/propagation/${currentPropagation.value.id}`, {
         method: 'PUT',
+        headers: await csrfHeaders(),
         body: currentPropagation.value,
       });
     } else {
       await $fetch('/api/propagation', {
         method: 'POST',
+        headers: await csrfHeaders(),
         body: currentPropagation.value,
       });
     }
@@ -437,6 +445,7 @@ async function confirmDelete() {
   try {
     await $fetch(`/api/propagation/${propagationToDelete.value.id}`, {
       method: 'DELETE',
+      headers: await csrfHeaders(),
     });
     deleteDialog.value = false;
     fetchPropagationRecords();
@@ -474,21 +483,10 @@ function getCountColor(item: PlantPropagation): string {
 async function fetchPlants() {
   try {
     const response = await $fetch('/api/plants');
-    plantsOptions.value = response.data.map((plant: any) => ({
-      title: plant.name,
-      value: plant.id,
-    }));
-
-    // Build species options for filter
-    const uniqueSpecies = new Set<string>();
-    response.data.forEach((plant: any) => {
-      if (plant.species) uniqueSpecies.add(plant.species);
-    });
-
-    speciesOptions.value = Array.from(uniqueSpecies).map((species) => ({
-      title: species,
-      value: species,
-    }));
+    if (!response) throw new Error('Failed to load plants');
+    plantsOptions.value = response.flatMap((plant) =>
+      plant.id === undefined ? [] : [{ title: plant.name, value: plant.id }]
+    );
   } catch (error) {
     console.error('Error fetching plants:', error);
   }

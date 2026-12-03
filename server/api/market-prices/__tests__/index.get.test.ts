@@ -2,7 +2,7 @@ import { describe, expect, vi, it, beforeEach, afterEach } from 'vitest';
 import { useDBTestUtils, useH3TestUtils } from '~/test/setup';
 import { createMockH3Event } from '~/test/mocks/h3-events';
 import type { H3Event } from 'h3';
-import { Database } from 'better-sqlite3';
+import type { Database } from 'better-sqlite3';
 
 vi.mock('~/server/utils/session', () => ({
   requireAuth: vi
@@ -30,6 +30,8 @@ describe('GET /api/market-prices', async () => {
   });
 
   const handler = await import('../index.get');
+  const createHandler = await import('../[id].post');
+  const deleteHandler = await import('../[id]/[priceId].delete');
 
   it('should return 401 if user is not authenticated', async () => {
     const event = createMockH3Event({
@@ -42,7 +44,25 @@ describe('GET /api/market-prices', async () => {
     });
   });
 
-  it('should ignore userId query parameter and use session user', async () => {
+  it('allows shared price edits but denies unauthenticated writes', async () => {
+      const { requireAuth } = vi.mocked(await import('~/server/utils/session'));
+      requireAuth.mockResolvedValue({ id: 1, username: 'testuser', email: 'test@example.com' });
+      dbInstance.prepare("INSERT INTO users (id, username, password) VALUES (2, 'other', 'unused')").run();
+      dbInstance.prepare("INSERT INTO plants (id, user_id, name) VALUES (2, 2, 'Shared')").run();
+      const event = createMockH3Event({ params: { id: '2' }, body: { price: 12, dateChecked: '2025-01-01' } });
+      const created = await createHandler.default(event);
+      expect(created.success).toBe(true);
+      const deleteEvent = createMockH3Event({ params: { id: '2', priceId: String(created.id) } });
+      await expect(deleteHandler.default(deleteEvent)).resolves.toMatchObject({ success: true });
+
+      requireAuth.mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { statusCode: 401 }));
+      await expect(createHandler.default(event)).rejects.toMatchObject({ statusCode: 401 });
+      requireAuth.mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { statusCode: 401 }));
+      await expect(deleteHandler.default(deleteEvent)).rejects.toMatchObject({ statusCode: 401 });
+      expect(dbInstance.prepare('SELECT COUNT(*) AS count FROM market_price').get()).toEqual({ count: 0 });
+  });
+
+  it('lists plants from every user regardless of the userId query parameter', async () => {
     // Override requireAuth to return authenticated user with id=1
     const { requireAuth } = vi.mocked(await import('~/server/utils/session'));
     requireAuth.mockResolvedValue({
@@ -115,8 +135,6 @@ describe('GET /api/market-prices', async () => {
 
     const response = await handler.default(event);
 
-    // Should only return user 1's plants (from session), not user 2's
-    expect(response).toHaveLength(1);
-    expect(response[0].name).toBe('User1 Plant');
+    expect(response.map((plant) => plant.name)).toEqual(['User1 Plant', 'User2 Plant']);
   });
 });

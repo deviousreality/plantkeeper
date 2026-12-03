@@ -46,7 +46,9 @@ export enum PropagationType {
 export interface PlantPropagation {
   id: number;
   plantId: number;
-  propType: PropagationType;
+  propType?: PropagationType;
+  plantName?: string;
+  species?: string;
   seedSource?: string;
   cuttingSource?: string;
   propDate?: string;

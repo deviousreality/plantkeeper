@@ -53,17 +53,6 @@ export default defineNuxtConfig({
         },
       },
       '/_nuxt/**': { headers: { 'cache-control': 'public, max-age=31536000, immutable' } },
-      '/api/**': {
-        cors: isDevMode,
-        headers: isDevMode
-          ? {}
-          : {
-              'Access-Control-Allow-Origin': process.env.CORS_ORIGIN || '',
-              'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-              'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-              'Access-Control-Allow-Credentials': 'true',
-            },
-      },
     },
   },
   vite: {

@@ -1,6 +1,7 @@
 import type { FormPlant } from '#components';
 import type { UploadFile } from '~/types/input-file-upload';
 import type { PlantModelPost } from '~/types/plant-models';
+import { csrfHeaders } from '~/utils/csrf-client';
 
 export function useFormPlant(plantId?: number) {
   const router = useRouter();
@@ -105,12 +106,14 @@ export function useFormPlant(plantId?: number) {
         // update plant
         await $fetch(`/api/plants/${plantId}`, {
           method: 'PUT',
+          headers: await csrfHeaders(),
           body: plantData,
         });
       } else {
         // create new plant
         const plant = await $fetch('/api/plants', {
           method: plantMethod as 'POST',
+          headers: await csrfHeaders(),
           body: plantData,
         });
 
@@ -134,6 +137,7 @@ export function useFormPlant(plantId?: number) {
 
           await $fetch('/api/personal', {
             method: 'POST',
+            headers: await csrfHeaders(),
             body: personalData,
           });
 
@@ -150,6 +154,7 @@ export function useFormPlant(plantId?: number) {
             if (!(file.file instanceof File) && file.guid && file.markForDelete) {
               await $fetch(`/api/plant_photos/plants/${plantId}/${file.guid}`, {
                 method: 'DELETE',
+                headers: await csrfHeaders(),
               });
             } else {
               const formData = new FormData();
@@ -158,6 +163,7 @@ export function useFormPlant(plantId?: number) {
 
               await $fetch(`/api/plant_photos`, {
                 method: 'POST',
+                headers: await csrfHeaders(),
                 body: formData,
               });
               console.log(`Image ${file.file?.name} uploaded successfully`);

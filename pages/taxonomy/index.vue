@@ -277,6 +277,7 @@
 
 <script setup lang="ts">
 import type { Species, Genus, Family } from '~/types/database';
+import { csrfHeaders } from '~/utils/csrf-client';
 
 definePageMeta({
   middleware: 'auth',
@@ -385,6 +386,7 @@ async function addFamily() {
     const response = await fetch('/api/taxonomy/family', {
       method: 'POST',
       headers: {
+        ...(await csrfHeaders()),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -409,6 +411,7 @@ async function addGenus() {
     const response = await fetch('/api/taxonomy/genus', {
       method: 'POST',
       headers: {
+        ...(await csrfHeaders()),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -435,6 +438,7 @@ async function addSpecies() {
     const response = await fetch('/api/taxonomy/species', {
       method: 'POST',
       headers: {
+        ...(await csrfHeaders()),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -471,6 +475,7 @@ async function saveEdit() {
     const response = await fetch(`/api/taxonomy/${editingType.value}/${editingItem.value['id']}`, {
       method: 'PUT',
       headers: {
+        ...(await csrfHeaders()),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(editingItem.value),
@@ -512,6 +517,7 @@ async function deleteItem() {
   try {
     const response = await fetch(`/api/taxonomy/${deletingType.value}/${deletingItem.value.id}`, {
       method: 'DELETE',
+      headers: await csrfHeaders(),
     });
 
     if (response.ok) {

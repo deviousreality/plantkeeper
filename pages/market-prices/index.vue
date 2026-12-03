@@ -113,6 +113,7 @@
 
 <script setup lang="ts">
 import type { Plant, MarketPrice } from '~/types/database';
+import { csrfHeaders } from '~/utils/csrf-client';
 
 definePageMeta({
   middleware: 'auth',
@@ -227,6 +228,7 @@ async function savePriceRecord(): Promise<void> {
     const response = await fetch(`/api/market-prices/${selectedPlant.value.id}`, {
       method: 'POST',
       headers: {
+        ...(await csrfHeaders()),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({

@@ -1,7 +1,7 @@
 import { describe, expect, vi, it, beforeEach, afterEach } from 'vitest';
 import { useDBTestUtils, useH3TestUtils } from '~/test/setup';
 import { createMockH3Event } from '~/test/mocks/h3-events';
-import { Database } from 'better-sqlite3';
+import type { Database } from 'better-sqlite3';
 import type { H3Error } from 'h3';
 
 // Mock session authentication
@@ -50,6 +50,18 @@ describe('POST /api/care-schedules/:id', async () => {
   });
 
   const handler = await import('../[id].post');
+  const getHandler = await import('../[id].get');
+
+  it("reads another user's schedule and rejects unauthenticated reads", async () => {
+    const plantId = insertPlant(dbInstance, 2);
+    dbInstance.prepare('INSERT INTO care_schedules (plant_id, watering_interval) VALUES (?, ?)').run(plantId, 7);
+    const event = createMockH3Event({ params: { id: plantId.toString() } });
+    await expect(getHandler.default(event)).resolves.toMatchObject({ plant_id: plantId, watering_interval: 7 });
+
+    const { requireAuth } = await import('~/server/utils/session');
+    vi.mocked(requireAuth).mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { statusCode: 401 }));
+    await expect(getHandler.default(event)).rejects.toMatchObject({ statusCode: 401 });
+  });
 
   it('should return 401 if user is not authenticated', async () => {
     const { requireAuth } = await import('~/server/utils/session');
@@ -92,7 +104,7 @@ describe('POST /api/care-schedules/:id', async () => {
     }
   });
 
-  it('should return 403 if user does not own the plant', async () => {
+  it("creates and updates the schedule for another user's plant", async () => {
     // Insert a plant owned by user 2
     const plantId = insertPlant(dbInstance, 2);
 
@@ -104,15 +116,14 @@ describe('POST /api/care-schedules/:id', async () => {
       params: { id: plantId.toString() },
     });
 
-    try {
-      await handler.handler(event, dbInstance);
-      expect.unreachable('Should have thrown');
-    } catch (error) {
-      expect(error as H3Error).toMatchObject({
-        statusCode: 403,
-        message: "Not authorized to modify this plant's schedule",
-      });
-    }
+    await expect(handler.handler(event, dbInstance)).resolves.toMatchObject({
+      success: true,
+      data: { plant_id: plantId, watering_interval: 7 },
+    });
+    await expect(handler.handler(event, dbInstance)).resolves.toMatchObject({
+      success: true,
+      message: 'Care schedule updated',
+    });
   });
 
   it('creates a new care schedule for a valid request', async () => {

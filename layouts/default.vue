@@ -58,6 +58,11 @@
           to="/weather"
           title="Weather"
           prepend-icon="mdi-weather-partly-cloudy" />
+        <v-list-item
+          v-if="auth.user.value?.role === 'admin'"
+          to="/admin-reset"
+          title="Account recovery"
+          prepend-icon="mdi-account-key" />
       </v-list>
       <template #append>
         <div class="pa-2">
@@ -74,6 +79,9 @@
 
     <v-main>
       <v-container fluid>
+        <v-alert v-if="auth.error.value" type="error" variant="tonal" density="compact">
+          {{ auth.error.value }}
+        </v-alert>
         <slot />
       </v-container>
     </v-main>
@@ -100,6 +108,5 @@ const toggleTheme = () => {
 const auth = useAuth();
 const logout = () => {
   auth.logout();
-  navigateTo('/login');
 };
 </script>

@@ -8,7 +8,6 @@ import {
   deleteUserSessions,
   cleanupExpiredSessions,
   getCurrentUser,
-  requireAuth,
   setSessionCookie,
   clearSessionCookie,
   getSessionIdFromCookie,
@@ -229,31 +228,6 @@ describe('Session Management', () => {
       const user = await getCurrentUser(db, event);
 
       expect(user).toBeNull();
-    });
-  });
-
-  describe('requireAuth', () => {
-    it('should return user when authenticated', async () => {
-      const session = await createSession(db, userId);
-
-      const { parseCookies } = await import('h3');
-      vi.mocked(parseCookies).mockReturnValue({ plantkeeper_session: session.id });
-
-      const event = createMockH3Event({}) as H3Event;
-      const user = await requireAuth(db, event);
-
-      expect(user).toBeDefined();
-      expect(user.id).toBe(userId);
-      expect(user.username).toBe('testuser');
-    });
-
-    it('should throw 401 error when not authenticated', async () => {
-      const { parseCookies } = await import('h3');
-      vi.mocked(parseCookies).mockReturnValue({});
-
-      const event = createMockH3Event({}) as H3Event;
-
-      await expect(requireAuth(db, event)).rejects.toThrow();
     });
   });
 

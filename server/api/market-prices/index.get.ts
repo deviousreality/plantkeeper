@@ -3,13 +3,12 @@ import { db } from '~/server/utils/db';
 import { requireAuth } from '~/server/utils/session';
 
 export default defineEventHandler(async (event) => {
-  const user = await requireAuth(db, event);
-  const userId = user.id;
+  await requireAuth(db, event);
 
   try {
     // Get plants with their latest market price
     const plants = db
-      .prepare(
+      .prepare<[], Record<string, unknown> & { name: string; latestPrice: string | null }>(
         `
       SELECT p.*, 
         (SELECT json_object('id', mp.id, 'price', mp.price, 'dateChecked', mp.date_checked) 
@@ -18,11 +17,10 @@ export default defineEventHandler(async (event) => {
          ORDER BY mp.date_checked DESC 
          LIMIT 1) as latestPrice
       FROM plants p
-      WHERE p.user_id = ?
       ORDER BY p.name
     `
       )
-      .all(userId);
+      .all();
 
     // Parse the JSON string in latestPrice
     return plants.map((plant) => ({

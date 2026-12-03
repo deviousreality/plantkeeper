@@ -220,9 +220,16 @@ function handleProcessedImages(processedFiles: ProcessedImageResult[]): void {
 
 function handleDelete(file: UploadFile): void {
   // Remove file from local array
-  const index = uploadedFiles.value.findIndex((f) => f.guid === file.guid);
+  // Saved photos have a guid; newly added (or failed) files don't and are matched by filename
+  const index = file.guid
+    ? uploadedFiles.value.findIndex((f) => f.guid === file.guid)
+    : uploadedFiles.value.findIndex((f) => !f.guid && f.filename === file.filename);
   if (index !== -1) {
-    uploadedFiles.value[index].markForDelete = true;
+    if (file.guid) {
+      uploadedFiles.value[index].markForDelete = true;
+    } else {
+      uploadedFiles.value.splice(index, 1);
+    }
     // Update processed files list
     emit('processed', uploadedFiles.value);
   }

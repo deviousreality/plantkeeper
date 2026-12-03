@@ -301,6 +301,7 @@
 
 <script setup lang="ts">
 import type { Plant, CareLog } from '~/types/database';
+import { csrfHeaders } from '~/utils/csrf-client';
 
 definePageMeta({
   middleware: 'auth',
@@ -599,6 +600,7 @@ async function saveCareSchedule(): Promise<void> {
     const response = await fetch(`/api/care-schedules/${currentPlant.value.id}`, {
       method: 'POST',
       headers: {
+        ...(await csrfHeaders()),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -676,6 +678,7 @@ async function addCareLog(log: CareLogForm): Promise<void> {
     const response = await fetch(`/api/care-logs/${currentPlant.value.id}`, {
       method: 'POST',
       headers: {
+        ...(await csrfHeaders()),
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({

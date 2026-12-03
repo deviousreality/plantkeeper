@@ -71,10 +71,10 @@
               </div>
               <div>
                 <h2 class="text-h5 mb-1">
-                  {{ plant?.name || 'Unknown Plant' }}
+                  {{ propagation.plantName || 'Unknown Plant' }}
                 </h2>
                 <p class="text-subtitle-1 text-medium-emphasis mb-0">
-                  {{ plant?.species || 'Species Unknown' }}
+                  {{ propagation.species || 'Species Unknown' }}
                 </p>
               </div>
             </div>
@@ -165,7 +165,7 @@
               <div
                 v-if="propagation.notes"
                 class="mb-4">
-                <p v-html="formatNotes(propagation.notes)" />
+                <p class="preserve-note-lines">{{ propagation.notes }}</p>
               </div>
               <p
                 v-else
@@ -182,7 +182,7 @@
             color="error">
             <v-card-title class="text-white"> Failure Notes </v-card-title>
             <v-card-text class="text-white">
-              <p v-html="formatNotes(propagation.zeroCoutNotes)" />
+              <p class="preserve-note-lines">{{ propagation.zeroCoutNotes }}</p>
             </v-card-text>
           </v-card>
 
@@ -367,8 +367,11 @@
 </template>
 
 <script setup lang="ts">
-import { PropagationType, type PlantPropagation, type PlantDetails } from '~/types/plant-models';
+import { PropagationType, type PlantPropagation } from '~/types/plant-models';
 import { formatDate } from '~/utils/format';
+import { csrfHeaders } from '~/utils/csrf-client';
+
+definePageMeta({ middleware: 'auth' });
 
 // Route params
 const route = useRoute();
@@ -376,7 +379,6 @@ const propagationId = computed(() => Number(route.params.id));
 
 // State
 const propagation = ref<PlantPropagation>({} as PlantPropagation);
-const plant = ref<PlantDetails | null>(null);
 const loading = ref(true);
 const error = ref<string | null>(null);
 const editDialog = ref(false);
@@ -412,6 +414,7 @@ async function savePropagation() {
   try {
     await $fetch(`/api/propagation/${propagation.value.id}`, {
       method: 'PUT',
+      headers: await csrfHeaders(),
       body: editPropagation.value,
     });
 
@@ -427,6 +430,7 @@ async function deletePropagation() {
   try {
     await $fetch(`/api/propagation/${propagation.value.id}`, {
       method: 'DELETE',
+      headers: await csrfHeaders(),
     });
     navigateTo('/propagation');
   } catch (error) {
@@ -486,20 +490,14 @@ function getSuccessRateColor(): string {
   return 'green';
 }
 
-function formatNotes(notes?: string): string {
-  if (!notes) return '';
-  // Simple formatting - convert line breaks to HTML breaks
-  return notes.replace(/\n/g, '<br>');
-}
-
 // Fetch plants for dropdown
 async function fetchPlants() {
   try {
     const response = await $fetch('/api/plants');
-    plantsOptions.value = response.data.map((plant: any) => ({
-      title: plant.name,
-      value: plant.id,
-    }));
+    if (!response) throw new Error('Failed to load plants');
+    plantsOptions.value = response.flatMap((plant) =>
+      plant.id === undefined ? [] : [{ title: plant.name, value: plant.id }]
+    );
   } catch (error) {
     console.error('Error fetching plants:', error);
   }
@@ -513,12 +511,6 @@ async function fetchPropagationDetails() {
   try {
     const response = await $fetch(`/api/propagation/${propagationId.value}`);
     propagation.value = response.data;
-
-    // Fetch plant details
-    if (propagation.value.plantId) {
-      const plantResponse = await $fetch(`/api/plants/${propagation.value.plantId}`);
-      plant.value = plantResponse.data;
-    }
   } catch (err: any) {
     error.value = err.message || 'Failed to load propagation details';
     console.error('Error fetching propagation details:', err);
@@ -532,3 +524,9 @@ onMounted(async () => {
   await Promise.all([fetchPlants(), fetchPropagationDetails()]);
 });
 </script>
+
+<style scoped>
+.preserve-note-lines {
+  white-space: pre-line;
+}
+</style>

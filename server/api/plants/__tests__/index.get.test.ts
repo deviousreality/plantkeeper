@@ -1,8 +1,8 @@
 import { describe, expect, vi, it, beforeEach, afterEach } from 'vitest';
 import { useDBTestUtils, useH3TestUtils } from '~/test/setup';
 import { createMockH3Event } from '~/test/mocks/h3-events';
-import { Database } from 'better-sqlite3';
-import { Plant } from '~/types';
+import type { Database } from 'better-sqlite3';
+import type { Plant } from '~/types';
 
 // Mock session authentication
 vi.mock('~/server/utils/session', () => ({
@@ -68,7 +68,7 @@ describe('GET /api/plants', async () => {
     expect(response.length).toBeGreaterThan(0);
   });
 
-  it('should only return plants owned by the authenticated user', async () => {
+  it('returns plants created by different users', async () => {
     // Insert a second user
     dbInstance
       .prepare('INSERT INTO users (username, password, email) VALUES (?, ?, ?)')
@@ -129,11 +129,11 @@ describe('GET /api/plants', async () => {
     const event = createMockH3Event({ body: {} });
     const response = (await handler.handler(event, dbInstance)) as Plant[];
 
-    expect(response.length).toBe(1);
-    expect(response[0].name).toBe('My Plant');
+    expect(response.map((plant) => plant.name)).toEqual(expect.arrayContaining(['My Plant', 'Other Plant']));
+    expect(response).toHaveLength(2);
   });
 
-  it('should ignore userId query parameter and use session user', async () => {
+  it('does not filter the shared collection by a userId query parameter', async () => {
     // Insert a second user
     dbInstance
       .prepare('INSERT INTO users (username, password, email) VALUES (?, ?, ?)')
@@ -198,8 +198,13 @@ describe('GET /api/plants', async () => {
     });
     const response = (await handler.handler(event, dbInstance)) as Plant[];
 
-    // Should only return user 1's plants (from session), not user 2's
-    expect(response.length).toBe(1);
-    expect(response[0].name).toBe('User1 Plant');
+    expect(response.map((plant) => plant.name)).toEqual(expect.arrayContaining(['User1 Plant', 'User2 Plant']));
+    expect(response).toHaveLength(2);
+  });
+
+  it('denies access without an authenticated session', async () => {
+    const { requireAuth } = await import('~/server/utils/session');
+    vi.mocked(requireAuth).mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { statusCode: 401 }));
+    await expect(handler.handler(createMockH3Event({}), dbInstance)).rejects.toMatchObject({ statusCode: 401 });
   });
 });
